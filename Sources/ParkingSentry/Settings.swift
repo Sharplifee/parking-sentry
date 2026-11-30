@@ -53,6 +53,18 @@ final class Settings: ObservableObject {
     /// e.g. https://ntfy.sh/your-private-topic  — POSTed so a phone in your pocket buzzes.
     @Published var webhookURL: String { didSet { d.set(webhookURL, forKey: "webhookURL"); refreshLive() } }
     @Published var cooldownSeconds: Double { didSet { d.set(cooldownSeconds, forKey: "cooldownSeconds") } }
+    // MARK: Mode
+
+    /// Switches the whole app between watching a place and measuring a sport.
+    ///
+    /// This is a mode rather than a group of layers you happen to switch on,
+    /// because the two jobs want different things: a sentry wants motion
+    /// gating, alerts and clips of anything unexpected, and a sports session
+    /// wants continuous measurement of someone who is deliberately moving fast
+    /// the whole time. Leaving both sets in one list buried the three layers
+    /// that mattered among fifty-nine that did not.
+    @Published var sportsMode: Bool { didSet { d.set(sportsMode, forKey: "sportsMode") } }
+
     // MARK: Recording
     /// Save a clip on every confirmed detection.
     @Published var recordClips: Bool { didSet { d.set(recordClips, forKey: "recordClips") } }
@@ -209,6 +221,7 @@ final class Settings: ObservableObject {
         // down and step away, and the dial goes to zero for immediate arming.
         armDelaySeconds      = dbl("armDelaySeconds", 5.0)
         useMetric            = bool("useMetric", false)
+        sportsMode           = bool("sportsMode", false)
         recordClips          = bool("recordClips", true)
         clipPreRoll          = dbl("clipPreRoll", 6.0)
         clipPostRoll         = dbl("clipPostRoll", 8.0)

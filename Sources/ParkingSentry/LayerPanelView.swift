@@ -15,6 +15,9 @@ struct LayerPanelView: View {
     @ObservedObject var geometry = LayerGeometry.shared
     @ObservedObject var store = ModelStore.shared
     @EnvironmentObject var engine: DetectionEngine
+    @EnvironmentObject var settings: Settings
+    @ObservedObject var court = TennisCourt.shared
+    @ObservedObject var router = AlertRouter.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var search = ""
@@ -27,9 +30,12 @@ struct LayerPanelView: View {
         let term = search.trimmingCharacters(in: .whitespaces).lowercased()
         guard !term.isEmpty else { return [] }
         return registry.all.filter {
-            $0.title.lowercased().contains(term)
-                || $0.detail.lowercased().contains(term)
-                || $0.group.rawValue.lowercased().contains(term)
+            // Searching in sentry mode must not turn up a tennis layer, or the
+            // mode switch would be a suggestion rather than a mode.
+            $0.group.isSports == settings.sportsMode
+                && ($0.title.lowercased().contains(term)
+                    || $0.detail.lowercased().contains(term)
+                    || $0.group.rawValue.lowercased().contains(term))
         }
     }
 
@@ -49,6 +55,8 @@ struct LayerPanelView: View {
                         ForEach(matches, id: \.id) { LayerRow(layer: $0) }
                     }
                 } else {
+                    modeSection
+                    if settings.sportsMode { courtSection }
                     presetSection
                     if !activeLayers.isEmpty { onNowSection }
                     ForEach(groupsToShow) { group in
@@ -82,9 +90,10 @@ struct LayerPanelView: View {
     }
 
     private var groupsToShow: [LayerGroup] {
-        guard let focus else { return LayerGroup.allCases }
+        let available = registry.groups(sports: settings.sportsMode)
+        guard let focus, available.contains(focus) else { return available }
         // Focused group first, the rest still reachable below it.
-        return [focus] + LayerGroup.allCases.filter { $0 != focus }
+        return [focus] + available.filter { $0 != focus }
     }
 
     // MARK: Presets
@@ -93,7 +102,7 @@ struct LayerPanelView: View {
         Section {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
-                    ForEach(LayerPreset.all) { preset in
+                    ForEach(LayerPreset.all.filter { $0.sports == settings.sportsMode }) { preset in
                         presetCard(preset)
                     }
                 }
@@ -175,6 +184,63 @@ struct LayerPanelView: View {
     // MARK: Groups
 
     @ViewBuilder
+    // MARK: Mode
+
+    private var modeSection: some View {
+        Section {
+            Picker("What this camera is doing", selection: Binding(
+                get: { settings.sportsMode },
+                set: { newValue in
+                    guard newValue != settings.sportsMode else { return }
+                    // Leaving a mode switches off everything that belonged to
+                    // it, so the two never run at once.
+                    registry.leaveMode(sports: settings.sportsMode)
+                    settings.sportsMode = newValue
+                })) {
+                Text("Watching a place").tag(false)
+                Text("Measuring a sport").tag(true)
+            }
+            .pickerStyle(.segmented)
+
+            Text(settings.sportsMode
+                 ? "Sports science. The camera measures a player and a ball — speed, distance, body position. The sentry layers are switched off and out of the way."
+                 : "Sentry. The camera watches for people, vehicles and animals and alerts you. The sports layers are switched off and out of the way.")
+                .font(Style.caption)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("Mode")
+        }
+    }
+
+    // MARK: Court
+
+    private var courtSection: some View {
+        Section {
+            if let marking = court.marking {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(marking.extent.label).font(Style.headline)
+                        Text(marking.placement.label)
+                            .font(Style.caption).foregroundStyle(.secondary)
+                        Text(String(format: "Measuring the near %.0f ft", court.usableDepthFeet))
+                            .font(Style.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                }
+                Button("Mark the court again") { router.openCourtMarking = true; dismiss() }
+                Button("Forget this court", role: .destructive) { court.clear() }
+            } else {
+                Text("Speed and distance need the court marked once, so the app knows how many feet a pixel is worth. Body position works without it.")
+                    .font(Style.caption).foregroundStyle(.secondary)
+                Button("Mark the court") { router.openCourtMarking = true; dismiss() }
+            }
+        } header: {
+            Text("The court")
+        }
+    }
+
     private func groupSection(_ group: LayerGroup) -> some View {
         let all = registry.layers(in: group)
         let usable = all.filter { $0.availability.isUsable }

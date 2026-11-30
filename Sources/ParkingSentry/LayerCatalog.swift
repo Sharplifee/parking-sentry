@@ -101,6 +101,14 @@ enum LayerCatalog {
             RegionRedactionLayer()
         ]
 
+        // Sports science. Registered with everything else, but kept in its own
+        // group so the layer list never shows these alongside the sentry layers.
+        layers += [
+            CourtMovementLayer(),
+            StrokeFormLayer(),
+            BallSpeedLayer()
+        ]
+
         // The CLIP vocabulary is built from the bundled merge list; doing it here
         // keeps it off the first frame that needs it.
         CLIPTokenizer.shared.load()

@@ -18,6 +18,9 @@ struct LayerPreset: Identifiable {
     let detail: String
     let icon: String
     let layers: [String]
+    /// True for a preset that only makes sense in sports mode. The panel offers
+    /// one mode's presets at a time, same as the layer groups.
+    var sports: Bool = false
     /// Models these layers will want. Shown up front so a preset never silently
     /// starts a 100 MB download.
     var downloads: [String] {
@@ -27,6 +30,22 @@ struct LayerPreset: Identifiable {
     }
 
     static let all: [LayerPreset] = [
+        LayerPreset(
+            id: "tennis",
+            name: "Tennis session",
+            detail: "Player speed and distance, stroke form, and ball speed.",
+            icon: "figure.tennis",
+            layers: ["tennis.movement", "tennis.form", "tennis.ball"],
+            sports: true),
+
+        LayerPreset(
+            id: "tennis.form",
+            name: "Form only",
+            detail: "Body position and nothing else. Works without marking the court.",
+            icon: "figure.cooldown",
+            layers: ["tennis.form"],
+            sports: true),
+
         LayerPreset(
             id: "lot",
             name: "Parking lot",

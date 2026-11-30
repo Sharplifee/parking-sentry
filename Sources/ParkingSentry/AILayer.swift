@@ -41,8 +41,17 @@ enum LayerGroup: String, CaseIterable, Identifiable {
     case sensors     = "Sensors"
     case analytics   = "Analytics"
     case privacy     = "Privacy"
+    /// Measurement rather than surveillance. Deliberately its own group: these
+    /// layers are never mixed into the sentry list, because a camera watching a
+    /// tennis court and a camera watching a driveway are different jobs and
+    /// offering both at once makes neither obvious.
+    case sports      = "Sports science"
 
     var id: String { rawValue }
+
+    /// Whether this group belongs to sports mode. The layer list shows one side
+    /// or the other, never both.
+    var isSports: Bool { self == .sports }
 
     var icon: String {
         switch self {
@@ -484,6 +493,28 @@ final class LayerRegistry: ObservableObject {
 
     func activeCount(in group: LayerGroup) -> Int {
         all.filter { $0.group == group && activeIDs.contains($0.id) }.count
+    }
+
+    /// The groups on offer for the mode the app is in. Sports mode shows the
+    /// sports group and nothing else; sentry mode shows everything but.
+    func groups(sports: Bool) -> [LayerGroup] {
+        LayerGroup.allCases.filter { $0.isSports == sports }
+    }
+
+    /// Switches every layer belonging to the mode being left back off.
+    ///
+    /// Without this, turning on sports mode after a sentry session would leave
+    /// face recognition and the privacy blur running over a tennis court,
+    /// burning battery on work nobody asked for and putting their badges in a
+    /// list that is supposed to be about the sport.
+    func leaveMode(sports leaving: Bool) {
+        let stale = all.filter { $0.group.isSports == leaving && activeIDs.contains($0.id) }
+        guard !stale.isEmpty else { return }
+        for layer in stale { setActive(layer.id, false) }
+        EventLog.action("layers.modeSwitch", [
+            "leftSports": leaving,
+            "switchedOff": stale.count
+        ])
     }
 
     /// Flipping a layer. Warming happens here rather than on the first frame so the

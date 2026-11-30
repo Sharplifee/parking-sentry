@@ -6,6 +6,9 @@ import SwiftUI
 /// different destination, and because only one can sensibly be active at a time.
 enum DrawMode: String, Identifiable {
     case zone, line, redaction
+    /// Marking the four corners of a tennis court. Taps rather than a drag, so
+    /// it takes over the overlay entirely instead of sharing the gesture.
+    case court
     var id: String { rawValue }
 
     var prompt: String {
@@ -13,6 +16,7 @@ enum DrawMode: String, Identifiable {
         case .zone:      return "Drag a box over the area to watch"
         case .line:      return "Drag across the line people will cross"
         case .redaction: return "Drag a box over anything that must never be recorded"
+        case .court:     return "Tap the four corners of the court"
         }
     }
 
@@ -21,6 +25,7 @@ enum DrawMode: String, Identifiable {
         case .zone:      return .cyan
         case .line:      return .yellow
         case .redaction: return .red
+        case .court:     return .green
         }
     }
 }
@@ -35,6 +40,14 @@ struct LayerDrawOverlay: View {
     @State private var current: CGPoint?
 
     var body: some View {
+        if mode == .court {
+            CourtMarkingOverlay(mode: $mode).environmentObject(engine)
+        } else {
+            dragBody
+        }
+    }
+
+    private var dragBody: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 Color.black.opacity(0.25)
@@ -136,7 +149,8 @@ struct LayerDrawOverlay: View {
             guard rect.width > 0.02, rect.height > 0.02 else { return }
             settings.redactionRegions.append(rect)
             EventLog.action("layer.redaction.add", ["count": settings.redactionRegions.count])
-        case .none:
+        case .court, .none:
+            // Taps, handled by its own overlay.
             break
         }
         mode = nil
@@ -150,5 +164,159 @@ struct LayerDrawOverlay: View {
         CGRect(x: min(a.x, b.x), y: min(a.y, b.y),
                width: abs(b.x - a.x), height: abs(b.y - a.y))
             .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+    }
+}
+
+// MARK: - Marking the court
+
+/// Four taps that turn the picture into a measured surface.
+///
+/// The taps are named by what they are on the court — an end of the baseline, an
+/// end of the net — rather than by where they fall on the screen, because the
+/// whole point is to tell the app which physical rectangle it is looking at. An
+/// iPad standing at the side of the court sees that rectangle rotated almost
+/// ninety degrees from how one in the corner sees it, and "top left" would mean
+/// something different in each. Going round the real rectangle in order means
+/// the same four taps work from anywhere.
+struct CourtMarkingOverlay: View {
+    @EnvironmentObject var engine: DetectionEngine
+    @ObservedObject private var court = TennisCourt.shared
+    @Binding var mode: DrawMode?
+
+    @State private var taps: [CGPoint] = []
+    @State private var extent: TennisCourt.Extent = .halfSingles
+    @State private var placement: TennisCourt.Placement = .sideOn
+    @State private var problem: String?
+
+    private var isHalf: Bool {
+        extent == .halfSingles || extent == .halfDoubles
+    }
+
+    private var steps: [String] {
+        let farName = isHalf ? "net" : "far baseline"
+        return ["Tap the LEFT end of the baseline nearest you",
+                "Tap the RIGHT end of that same baseline",
+                "Tap the RIGHT end of the \(farName)",
+                "Tap the LEFT end of the \(farName)"]
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                Color.black.opacity(0.2)
+
+                // The quad so far, with the corners numbered in tap order.
+                if taps.count > 1 {
+                    Path { p in
+                        p.move(to: taps[0])
+                        for t in taps.dropFirst() { p.addLine(to: t) }
+                        if taps.count == 4 { p.closeSubpath() }
+                    }
+                    .stroke(.green.opacity(0.9), lineWidth: 2)
+                }
+                ForEach(taps.indices, id: \.self) { i in
+                    ZStack {
+                        Circle().fill(.green).frame(width: 22, height: 22)
+                        Text("\(i + 1)")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.black)
+                    }
+                    .position(taps[i])
+                }
+
+                VStack(spacing: 12) {
+                    VStack(spacing: 8) {
+                        Text(taps.count < 4 ? steps[taps.count] : "Four corners marked")
+                            .font(Style.headline)
+                            .multilineTextAlignment(.center)
+                        if let problem {
+                            Text(problem)
+                                .font(Style.caption)
+                                .foregroundStyle(.orange)
+                                .multilineTextAlignment(.center)
+                        } else {
+                            Text(placement.hint)
+                                .font(Style.caption)
+                                .foregroundStyle(.white.opacity(0.7))
+                                .multilineTextAlignment(.center)
+                        }
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity)
+                    .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 14))
+
+                    Spacer()
+
+                    VStack(spacing: 10) {
+                        Picker("Where the iPad is", selection: $placement) {
+                            ForEach(TennisCourt.Placement.allCases) { p in
+                                Text(p == .sideOn ? "At the side" : "In a corner").tag(p)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+
+                        Picker("How much is in shot", selection: $extent) {
+                            ForEach(TennisCourt.Extent.allCases) { e in
+                                Text(e.label).tag(e)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(.white)
+
+                        HStack(spacing: 10) {
+                            Button("Cancel") { mode = nil }
+                                .buttonStyle(.bordered)
+                            Button("Undo") { if !taps.isEmpty { taps.removeLast(); problem = nil } }
+                                .buttonStyle(.bordered)
+                                .disabled(taps.isEmpty)
+                            Button("Save court") { save(geo.size) }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(taps.count != 4)
+                        }
+                    }
+                    .padding(14)
+                    .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 14))
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 60)
+                .padding(.bottom, 40)
+                .frame(width: geo.size.width, height: geo.size.height)
+            }
+            .contentShape(Rectangle())
+            // A tap anywhere that is not a control marks the next corner.
+            .onTapGesture { location in
+                guard taps.count < 4 else { return }
+                problem = nil
+                taps.append(location)
+            }
+        }
+        .ignoresSafeArea()
+    }
+
+    private func save(_ size: CGSize) {
+        let corners = taps.map { normalized($0, size) }
+        // Solve before storing. A set of taps that cannot produce a usable
+        // transform has to be rejected here, with the reason on screen, rather
+        // than saved and left to make every speed in the app quietly wrong.
+        let w = extent.widthFeet, d = extent.depthFeet
+        let target = [CGPoint(x: 0, y: 0), CGPoint(x: w, y: 0),
+                      CGPoint(x: w, y: d), CGPoint(x: 0, y: d)]
+        guard TennisCourt.solveHomography(from: corners, to: target) != nil else {
+            problem = "Those four points do not make a court. Check they go round the rectangle in order and that none of them are on top of each other."
+            return
+        }
+        court.mark(corners: corners, extent: extent, placement: placement)
+        mode = nil
+    }
+
+    /// Screen point to normalised bottom-left, through the preview mapping so
+    /// the corners land on the pixels the layers read.
+    private func normalized(_ p: CGPoint, _ size: CGSize) -> CGPoint {
+        if let video = engine.layerRect(fromVisionRect: CGRect(x: 0, y: 0, width: 1, height: 1)),
+           video.width > 1, video.height > 1 {
+            return CGPoint(x: (p.x - video.minX) / video.width,
+                           y: 1 - (p.y - video.minY) / video.height)
+        }
+        return CGPoint(x: p.x / size.width, y: 1 - p.y / size.height)
     }
 }

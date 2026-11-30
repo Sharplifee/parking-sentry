@@ -204,6 +204,9 @@ struct ToolRail: View {
                 Button { drawMode = .line } label: {
                     Label("Line to count crossings", systemImage: "line.diagonal")
                 }
+                Button { drawMode = .court } label: {
+                    Label("Tennis court", systemImage: "square.dashed")
+                }
                 Button { drawMode = .redaction } label: {
                     Label("Area to never record", systemImage: "eye.slash")
                 }

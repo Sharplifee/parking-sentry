@@ -173,9 +173,14 @@ struct ContentView: View {
                 .environmentObject(settings)
         }
         .sheet(isPresented: $showLayers) {
-            LayerPanelView(focus: panelFocus).environmentObject(engine)
+            LayerPanelView(focus: panelFocus)
+                .environmentObject(engine)
+                .environmentObject(settings)
         }
         .fullScreenCover(isPresented: $showWelcome) { WelcomeView() }
+        .onChange(of: router.openCourtMarking) { _, open in
+            if open { drawMode = .court; router.openCourtMarking = false }
+        }
         .onChange(of: router.openRecordings) { _, open in
             if open { showClips = true; router.openRecordings = false }
         }

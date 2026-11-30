@@ -8,6 +8,9 @@ import UIKit
     static let shared = AlertRouter()
     /// Set when a notification is opened; the UI observes and presents.
     @Published var openRecordings = false
+    /// Set by the layer panel so the court can be marked on the live picture,
+    /// which is the only place the corners are visible.
+    @Published var openCourtMarking = false
 }
 
 final class AlertManager: NSObject {
