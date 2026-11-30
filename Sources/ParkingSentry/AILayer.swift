@@ -60,6 +60,7 @@ enum LayerGroup: String, CaseIterable, Identifiable {
         case .language:   return "text.alignleft"
         case .multimodal: return "square.stack.3d.up"
         case .sensors:    return "gyroscope"
+        case .sports:     return "figure.tennis"
         case .analytics:  return "chart.bar"
         case .privacy:    return "eye.slash"
         }
@@ -471,6 +472,7 @@ final class LayerRegistry: ObservableObject {
         case .privacy:   return 0   // redactions are the base image
         case .sensors:   return 1   // depth and flow washes cover the frame
         case .analytics: return 2   // zones and lines, under the subjects inside them
+        case .sports:    return 2   // running trails belong under the player, not over
         default:         return 3   // boxes and labels on top, where they are legible
         }
     }

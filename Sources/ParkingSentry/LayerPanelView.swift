@@ -183,7 +183,6 @@ struct LayerPanelView: View {
 
     // MARK: Groups
 
-    @ViewBuilder
     // MARK: Mode
 
     private var modeSection: some View {
@@ -241,6 +240,7 @@ struct LayerPanelView: View {
         }
     }
 
+    @ViewBuilder
     private func groupSection(_ group: LayerGroup) -> some View {
         let all = registry.layers(in: group)
         let usable = all.filter { $0.availability.isUsable }
