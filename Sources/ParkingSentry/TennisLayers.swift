@@ -62,7 +62,11 @@ final class CourtMovementLayer: VideoAILayer {
         var out = LayerOutput()
         var liveSpeeds: [Double] = []
 
-        for track in ctx.tracks where track.label.lowercased() == "person" {
+        // misses == 0 matters here: a hidden track is carried with a predicted
+        // box so its identity survives, and measuring that prediction as real
+        // movement would invent distance the player never covered.
+        for track in ctx.tracks where track.label.lowercased() == "person"
+            && track.misses == 0 {
             // Feet, not middle.
             let feetPoint = CGPoint(x: track.box.midX, y: track.box.minY)
             guard let here = court.courtPoint(feetPoint) else { continue }

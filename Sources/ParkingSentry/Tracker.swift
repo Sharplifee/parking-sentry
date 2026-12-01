@@ -24,6 +24,65 @@ final class Track {
     var widthSamples: [Double] = []
     var maxJoints: Int = 0
 
+    /// How long this track has gone unmatched, and when it was last nudged.
+    ///
+    /// A track that is not matched on a frame used to keep its box frozen exactly
+    /// where the subject was last seen. Walk behind a parked car at normal pace
+    /// and you are gone for a second or two; the frozen box stays at the bumper,
+    /// and when you step out the far side nothing matches it, so you come back as
+    /// a brand new person with a new number and no history. Everything built on
+    /// identity — dwell time, loitering, same-person-again, distance covered —
+    /// restarted at the moment you were briefly hidden.
+    private(set) var coastedFor: TimeInterval = 0
+    private var lastCoastAt: Date?
+
+    /// True while the subject is not actually visible. Every consumer already
+    /// filters on `misses`, which is what makes carrying a hidden track safe:
+    /// counts, alerts and analytics ignore it, only identity survives.
+    var isCoasting: Bool { misses > 0 }
+
+    /// Normalised units per second, measured from the recent path.
+    var velocityPerSecond: CGPoint? {
+        guard samples.count >= 3, let first = samples.first, let last = samples.last
+        else { return nil }
+        let dt = last.t.timeIntervalSince(first.t)
+        guard dt > 0.15 else { return nil }
+        let vx = (last.centre.x - first.centre.x) / CGFloat(dt)
+        let vy = (last.centre.y - first.centre.y) / CGFloat(dt)
+        // Most of the frame per second is a tracker glitch, not a person.
+        guard abs(vx) < 1.5, abs(vy) < 1.5 else { return nil }
+        return CGPoint(x: vx, y: vy)
+    }
+
+    /// Moves the box to where the subject should be by now.
+    ///
+    /// Only ever called on an unmatched track, and samples are only recorded for
+    /// matched ones, so the estimate can never feed on its own extrapolation.
+    func coast(to now: Date) {
+        let since = lastCoastAt ?? lastSeen
+        let dt = now.timeIntervalSince(since)
+        lastCoastAt = now
+        coastedFor = now.timeIntervalSince(lastSeen)
+        // The matching pass runs every 0.10-0.60s depending on the power budget,
+        // so the gap between two passes is up to 0.6s on the lowest one. A tighter
+        // guard here would have silently disabled coasting on exactly the budgets
+        // where the gaps are longest and prediction matters most.
+        guard dt > 0, dt < 1.0, coastedFor <= 2.5, let v = velocityPerSecond
+        else { return }
+        box = box.offsetBy(dx: v.x * CGFloat(dt), dy: v.y * CGFloat(dt))
+    }
+
+    func stopCoasting() {
+        coastedFor = 0
+        lastCoastAt = nil
+    }
+
+    /// How much further than usual a detection may sit from this track and still
+    /// be called the same thing. Uncertainty about where someone is grows the
+    /// longer they have been out of sight, so the search widens with it — but
+    /// bounded, or a long occlusion would match anything on screen.
+    var matchSlack: CGFloat { 1 + min(CGFloat(coastedFor) * 1.2, 2.0) }
+
     /// Where this track was first seen, and how far it has ever got from there.
     ///
     /// `samples` only holds the last three seconds, so anything asking "has this
@@ -131,7 +190,20 @@ final class Tracker {
     private var tracks: [Track] = []
     private var nextID = 1
     private let matchIoU: CGFloat = 0.18
+    /// Consecutive unmatched passes before a track is dropped. This is the
+    /// original rule and still the only one that applies to a flimsy track.
     private let maxMisses = 12
+    /// An established track must ALSO have been hidden this long. The matching
+    /// pass runs every 0.10-0.60s depending on the power budget, so 12 passes is
+    /// anywhere from 1.2s to 7.2s of wall-clock time — a pure frame count meant a
+    /// person walking behind a car survived the occlusion on a low budget and lost
+    /// their identity on a high one. Two and a half seconds covers walking behind
+    /// a car, a pillar or a hedge at any cadence.
+    private let occlusionWindow: TimeInterval = 2.5
+    /// Passes before a track counts as established. Reachable in well under a
+    /// second on the normal budget; a rain streak or a glare flicker never gets
+    /// there, which is what keeps the window above from making ghosts.
+    private let confirmedHits = 5
 
     var active: [Track] { tracks }
 
@@ -162,6 +234,12 @@ final class Tracker {
     func update(with subjects: [DetectedSubject]) -> [Track] {
         var touched = Set<Int>()
         var claimed = Set<Int>()        // indices into `subjects`
+        let now = Date()
+
+        // Move hidden tracks to where they should be before trying to match, so a
+        // subject who reappears somewhere else is matched against a prediction
+        // rather than against the spot they vanished from.
+        for track in tracks where track.misses > 0 { track.coast(to: now) }
 
         // Score every plausible pairing once.
         var pairs: [(track: Track, index: Int, score: CGFloat)] = []
@@ -169,7 +247,8 @@ final class Tracker {
             for (i, s) in subjects.enumerated() {
                 guard Tracker.compatible(track.category, s.category) else { continue }
                 guard let score = Tracker.affinity(track.box, s.boundingBox,
-                                                   floor: matchIoU) else { continue }
+                                                   floor: matchIoU,
+                                                   slack: track.matchSlack) else { continue }
                 pairs.append((track, i, score))
             }
         }
@@ -182,7 +261,8 @@ final class Tracker {
             track.box = s.boundingBox
             track.hits += 1
             track.misses = 0
-            track.lastSeen = Date()
+            track.lastSeen = now
+            track.stopCoasting()
             // A named class always beats a bare "something moved".
             if s.category != .unknown || track.category == .unknown {
                 track.category = s.category
@@ -207,7 +287,19 @@ final class Tracker {
         for track in tracks where !touched.contains(track.id) {
             track.misses += 1
         }
-        tracks.removeAll { $0.misses > maxMisses }
+
+        tracks.removeAll { track in
+            guard track.misses > maxMisses else { return false }
+            // A coasted box pushed outside the picture is gone whatever the clock
+            // says — otherwise someone who walks out of frame is carried along the
+            // outside of it and matches whoever enters next.
+            let frame = CGRect(x: -0.15, y: -0.15, width: 1.3, height: 1.3)
+            if track.misses > 0, !track.box.intersects(frame) { return true }
+            // Only an established track gets the extra wall-clock grace; a flimsy
+            // one is dropped on the pass count alone, exactly as before.
+            guard track.hits >= confirmedHits else { return true }
+            return now.timeIntervalSince(track.lastSeen) > occlusionWindow
+        }
 
         return tracks
     }
@@ -224,7 +316,8 @@ final class Tracker {
     /// of the boxes, which is the scale-free way to ask "did this barely move".
     /// Proximity scores strictly below any real overlap so it only ever decides a
     /// pairing that overlap could not.
-    private static func affinity(_ a: CGRect, _ b: CGRect, floor: CGFloat) -> CGFloat? {
+    private static func affinity(_ a: CGRect, _ b: CGRect, floor: CGFloat,
+                                 slack: CGFloat = 1) -> CGFloat? {
         let overlap = iou(a, b)
         if overlap > floor { return 1 + overlap }
 
@@ -232,14 +325,18 @@ final class Tracker {
         guard span > 0.0001 else { return nil }
         let dx = a.midX - b.midX, dy = a.midY - b.midY
         let distance = sqrt(dx * dx + dy * dy) / span
-        guard distance < 0.75 else { return nil }
+        guard distance < 0.75 * slack else { return nil }
         // Sizes must also be in the same ballpark, or a distant car matches a
-        // nearby one that happens to sit in the same part of the frame.
+        // nearby one that happens to sit in the same part of the frame. Widened a
+        // little for a track that has been hidden, because someone who walks
+        // behind a car and out again has usually changed apparent size on the way.
         let areaA = max(a.width * a.height, 1e-6)
         let areaB = max(b.width * b.height, 1e-6)
         let ratio = max(areaA, areaB) / min(areaA, areaB)
-        guard ratio < 3.0 else { return nil }
-        return 1 - distance
+        guard ratio < 3.0 * min(slack, 1.6) else { return nil }
+        // Normalised by slack so a wide, uncertain match still scores below a
+        // tight one and never outranks real overlap.
+        return 1 - distance / slack
     }
 
     func recordSize(height: Double?, width: Double?, for track: Track) {
