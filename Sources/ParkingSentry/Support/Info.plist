@@ -26,7 +26,7 @@
   <key>UIStatusBarHidden</key><true/>
   <key>UIViewControllerBasedStatusBarAppearance</key><false/>
   <key>NSMicrophoneUsageDescription</key><string>MotionSentry measures sound level, names the sounds it hears, and can use a sudden noise as a detection trigger.</string>
-  <key>NSSpeechRecognitionUsageDescription</key><string>MotionSentry can transcribe speech it hears, on this device, when you switch the transcription layer on. It is off by default.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>MotionSentry transcribes speech on this device when you switch on transcription, or when face memory is on so it can learn people's names when they are said. Nothing is sent off the phone.</string>
   <key>NSMotionUsageDescription</key><string>MotionSentry reads the accelerometer and gyroscope to tell when the camera itself is being moved, because scene-motion readings cannot be trusted while it is.</string>
   <key>NSLocalNetworkUsageDescription</key><string>MotionSentry connects your devices so you can watch and control one from another, and finds cameras on the same network so it can read their video.</string>
   <!-- Bonjour browsing returns nothing at all, with no error anywhere, for any

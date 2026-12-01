@@ -395,11 +395,13 @@ final class SpeechHub {
         if #available(iOS 16.0, *) { r.addsPunctuation = true }
         request = r
         startedAt = Date()
+        NameSpotter.shared.newTask()
         task = recognizer.recognitionTask(with: r) { [weak self] result, error in
             guard let self else { return }
             if let result {
                 let text = result.bestTranscription.formattedString
                 self.partial = text
+                NameSpotter.shared.ingest(text)
                 // A rollover commits the partial and then starts a new task; the
                 // old task's own final arrives afterwards with the same words, so
                 // without this the last sentence before every rollover appeared
@@ -421,8 +423,20 @@ final class SpeechHub {
         }
     }
 
-    func append(_ buffer: AVAudioPCMBuffer) {
+    /// Sample time of the last buffer fed in. Face memory and the transcript
+    /// layer both hand every tap buffer to this hub when both are on; feeding the
+    /// recogniser the same audio twice garbles it, so the second is dropped.
+    private var lastSampleTime: AVAudioFramePosition = .min
+
+    func append(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime) {
         guard let request else { return }
+        if time.isSampleTimeValid {
+            lock.lock()
+            let dup = time.sampleTime == lastSampleTime
+            lastSampleTime = time.sampleTime
+            lock.unlock()
+            if dup { return }
+        }
         request.append(buffer)
         // Roll over well before the framework's own one-minute ceiling.
         if Date().timeIntervalSince(startedAt) > 50 {
@@ -468,7 +482,7 @@ final class TranscriptionLayer: AudioAILayer {
     }
 
     func process(buffer: AVAudioPCMBuffer, at time: AVAudioTime) -> LayerOutput? {
-        SpeechHub.shared.append(buffer)
+        SpeechHub.shared.append(buffer, at: time)
 
         var out = LayerOutput()
         if let problem = SpeechHub.shared.problem {

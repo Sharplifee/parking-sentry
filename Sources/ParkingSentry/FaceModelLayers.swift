@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 import Vision
 import CoreML
 import CoreImage
@@ -123,213 +124,353 @@ enum FaceCrop {
 
 // MARK: - Face identity
 
-/// Recognising a face as one seen before.
+/// Remembers every face it sees, gives each one a lasting number, and learns
+/// their name when it hears it said.
 ///
-/// No names and no enrolment screen: faces get a stable number, and a face seen
-/// repeatedly becomes "familiar". That makes the useful alert possible — an
-/// unfamiliar face at the door — without a contacts list, and it means the app
-/// never holds anyone's name against their face.
+/// Real time: runs every third frame, so a number or name sits on a face about
+/// ten times a second and follows it. Everyone in view is matched, not just the
+/// biggest face.
 ///
-/// What is stored is a 128-number vector per face, never an image. Nobody can be
-/// reconstructed or looked up from it, and it stays on the device.
-final class FaceIdentityLayer: ModelBackedLayer, VideoAILayer {
+/// Names come from what is said nearby. "Hey Mike", "this is Sarah", "I'm Dave" —
+/// when a name is heard while a face is in view, that face gets a vote for the
+/// name. A name is only shown once one candidate clearly leads, so a single
+/// overheard word in a crowded room does not label the wrong person, and later
+/// evidence can correct an early mistake. A name typed on the People screen always
+/// wins over anything overheard.
+///
+/// Everything stays on this phone: the face prints, the small pictures, the names
+/// and the speech, which is transcribed on-device.
+final class FaceIdentityLayer: ModelBackedLayer, VideoAILayer, AudioAILayer {
     let id = "faces.identity"
-    let title = "Seen this face before"
-    let detail = "Tells you whether a face has been here before, and flags one that has not. No names and no photos are kept."
+    let title = "Remember faces and names"
+    let detail = "Gives every face a number, remembers it on this phone, and learns their name when it hears it said while they are in view. Tells you when someone comes back."
     let group = LayerGroup.vision
     let modality = LayerModality.video
     var availability: LayerAvailability { modelAvailability }
-    let preferredInterval = 10
+    /// Every third frame — about ten times a second at full speed. This used to be
+    /// every tenth, which left labels trailing a walking person.
+    let preferredInterval = 3
     let warmAtLaunch = false
 
-    private struct Known: Codable {
-        var label: Int
-        var vector: [Float]
-        var sightings: Int
-        var firstSeen: Date
-        var lastSeen: Date
-    }
-
+    private let gallery = FaceGallery.shared
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
-    private var gallery: [Known] = []
-    private var nextLabel = 1
-    private var loaded = false
     private var lastAlert = Date.distantPast
-    private var lastSaved = Date.distantPast
+    private var speechRetained = false
+    private var speechProblemShown = false
 
     /// A face that matched nothing, held back until it turns up again.
     ///
-    /// Enrolling on a single sighting was the whole problem. One bad crop — a
+    /// Enrolling on a single sighting was the original problem. One bad crop — a
     /// profile, a moment of backlight, someone half out of frame — produces an
-    /// embedding that matches nothing, and the layer minted a new identity for it,
-    /// announced "a face not seen before", and did it again on the next run. One
-    /// person standing at a door became a dozen strangers in a minute, and the
-    /// toggle's own count said so.
+    /// embedding that matches nothing, and the layer minted a new identity for it
+    /// every time. One person at a door became a dozen strangers in a minute.
     private struct Provisional {
+        let key = UUID()
         var vector: [Float]
         var sightings: Int
         var at: Date
+        var nameVotes: [String: Float] = [:]
     }
     private var provisional: [Provisional] = []
-    /// Unmatched faces have to agree with each other this many times before they
-    /// are accepted as a genuinely new person.
     private let enrolAfter = 3
+
+    /// Who was in view, recently — what a heard name is matched against.
+    private enum Who: Hashable { case person(Int), provisional(UUID) }
+    private var recent: [(at: Date, who: [Who: Double])] = []
+    private var hearings: [NameSpotter.Hearing] = []
 
     /// SFace embeddings are compared by cosine. Same person typically lands above
     /// 0.4 and different people below 0.3; 0.363 is the threshold OpenCV ships
-    /// with the model, so it is the one used here rather than one I invented.
+    /// with the model.
     private let matchThreshold: Float = 0.363
-    /// Seen this many times before it counts as familiar.
     private let familiarAfter = 4
+    /// Gone this long and then seen again counts as coming back.
+    private let backAfter: TimeInterval = 10 * 60
+    /// Evidence a name needs, and how far it has to lead the runner-up.
+    private let nameNeeds: Float = 1.5
+    private let nameLeadRatio: Float = 2
+
+    private static let clock: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "h:mm a"
+        return f
+    }()
 
     init() { super.init(modelID: "faces.identity") }
 
     func warm() {
         ensureModel()
-        loadGallery()
+        gallery.loadIfNeeded()
     }
 
-    func cool() { saveGallery() }
-
-    private var galleryURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("face-gallery.json")
+    func cool() {
+        gallery.saveIfDue(force: true)
+        setListening(false)
     }
 
-    private func loadGallery() {
-        guard !loaded else { return }
-        loaded = true
-        guard let data = try? Data(contentsOf: galleryURL),
-              let decoded = try? JSONDecoder().decode([Known].self, from: data) else { return }
-        gallery = decoded
-        nextLabel = (gallery.map(\.label).max() ?? 0) + 1
+    // MARK: Audio side
+
+    /// Only taps the microphone when name learning is on, so face memory alone
+    /// does not light the recording indicator.
+    var wantsAudio: Bool { gallery.learnNames }
+
+    /// Feeds the shared on-device recogniser. Returns nil on purpose: this layer's
+    /// visible output is the face boxes, and anything returned here would be
+    /// written over them.
+    func process(buffer: AVAudioPCMBuffer, at time: AVAudioTime) -> LayerOutput? {
+        let on = gallery.learnNames
+        setListening(on)
+        if on { SpeechHub.shared.append(buffer, at: time) }
+        return nil
     }
 
-    private func saveGallery() {
-        guard let data = try? JSONEncoder().encode(gallery) else { return }
-        try? data.write(to: galleryURL)
+    func reset() { setListening(false) }
+
+    /// Reached from the audio thread and from the layer being switched off, so
+    /// the retain count on the shared recogniser is changed under a lock — a
+    /// double retain would keep the microphone transcribing after it was off.
+    private let listenLock = NSLock()
+
+    private func setListening(_ on: Bool) {
+        let change: Bool = listenLock.withLock {
+            guard on != speechRetained else { return false }
+            speechRetained = on
+            return true
+        }
+        guard change else { return }
+        if on { SpeechHub.shared.retain() } else { SpeechHub.shared.release() }
     }
 
-    func clearGallery() {
-        gallery.removeAll()
-        nextLabel = 1
-        try? FileManager.default.removeItem(at: galleryURL)
-        EventLog.action("faces.gallery.cleared", [:])
-    }
+    // MARK: Video side
 
     func process(_ ctx: FrameContext) throws -> LayerOutput? {
         guard let model = ModelStore.shared.model(modelID) else { ensureModel(); return nil }
-        loadGallery()
+        let now = Date()
+        hearings.append(contentsOf: NameSpotter.shared.drain())
 
         let faces = try ctx.shared.faceLandmarks()
-        guard !faces.isEmpty else { return nil }
+
+        // Embeddings first, outside the gallery lock — they are the slow part.
+        struct Seen { let face: VNFaceObservation; let vector: [Float]; let crop: CGImage }
+        var seen: [Seen] = []
+        for face in faces {
+            guard face.boundingBox.width > 0.04,
+                  let crop = FaceCrop.aligned(face: face, in: ctx.pixelBuffer,
+                                              context: ciContext, side: 112),
+                  let buffer = CLIPEngine.pixelBuffer(from: crop, width: 112, height: 112),
+                  let vector = embed(buffer, with: model)
+            else { continue }
+            seen.append(Seen(face: face, vector: vector, crop: crop))
+        }
+
+        provisional.removeAll { now.timeIntervalSince($0.at) > 8 }
 
         var out = LayerOutput()
         var notes: [String] = []
         var familiarNow = 0
         var strangersNow = 0
-        let now = Date()
-        // A provisional sighting that is not reinforced within a few seconds was a
-        // bad crop, not a person.
-        provisional.removeAll { now.timeIntervalSince($0.at) > 8 }
+        var visible: [Who: Double] = [:]
+        var pictures: [(CGImage, Int, Double)] = []
+        var onFile = 0
+        var namedOnFile = 0
 
-        for face in faces {
-            guard face.boundingBox.width > 0.04,
-                  let crop = FaceCrop.aligned(face: face, in: ctx.pixelBuffer,
-                                              context: ciContext, side: 112),
-                  let buffer = CLIPEngine.pixelBuffer(from: crop, width: 112, height: 112)
-            else { continue }
-
-            guard let vector = embed(buffer, with: model) else { continue }
-
-            var best: (index: Int, score: Float)?
-            for (i, known) in gallery.enumerated() {
-                let score = cosine(vector, known.vector)
-                if best == nil || score > best!.score { best = (i, score) }
-            }
-
-            if let best, best.score >= matchThreshold {
-                gallery[best.index].sightings += 1
-                gallery[best.index].lastSeen = now
-                // Nudge the stored vector toward the new sighting so the entry
-                // tracks lighting and angle instead of drifting out of match.
-                for i in gallery[best.index].vector.indices {
-                    gallery[best.index].vector[i] =
-                        gallery[best.index].vector[i] * 0.9 + vector[i] * 0.1
+        gallery.mutate { people, nextLabel in
+            for s in seen {
+                let area = Double(s.face.boundingBox.width * s.face.boundingBox.height)
+                var best: (index: Int, score: Float)?
+                for (i, p) in people.enumerated() {
+                    let score = cosine(s.vector, p.vector)
+                    if best == nil || score > best!.score { best = (i, score) }
                 }
-                let entry = gallery[best.index]
-                let familiar = entry.sightings >= familiarAfter
-                if familiar { familiarNow += 1 } else { strangersNow += 1 }
-                out.shapes.append(.box(face.boundingBox,
-                                       label: familiar
-                                           ? "#\(entry.label) familiar"
-                                           : "#\(entry.label) seen \(entry.sightings)x",
-                                       tint: familiar ? .person : .face))
-            } else if let i = provisional.firstIndex(where: {
-                cosine(vector, $0.vector) >= matchThreshold
-            }) {
-                // Seen this unknown face before, recently. Average the vectors so
-                // the entry that eventually enrols is not one unlucky frame.
-                provisional[i].sightings += 1
-                provisional[i].at = now
-                for k in provisional[i].vector.indices {
-                    provisional[i].vector[k] = provisional[i].vector[k] * 0.6 + vector[k] * 0.4
-                }
-                strangersNow += 1
 
-                if provisional[i].sightings >= enrolAfter {
-                    let label = nextLabel
-                    nextLabel += 1
-                    gallery.append(Known(label: label, vector: provisional[i].vector,
-                                         sightings: provisional[i].sightings,
-                                         firstSeen: now, lastSeen: now))
-                    provisional.remove(at: i)
-                    out.shapes.append(.box(face.boundingBox, label: "#\(label) new",
-                                           tint: .alert))
-                    notes.append("a face not seen before (#\(label))")
-                    if now.timeIntervalSince(lastAlert) > 60 {
-                        lastAlert = now
-                        out.alert = "Unfamiliar face"
+                if let best, best.score >= matchThreshold {
+                    let i = best.index
+                    let gap = now.timeIntervalSince(people[i].lastSeen)
+                    people[i].sightings += 1
+                    people[i].lastSeen = now
+                    // Track lighting and angle instead of drifting out of match.
+                    for k in people[i].vector.indices {
+                        people[i].vector[k] = people[i].vector[k] * 0.9 + s.vector[k] * 0.1
+                    }
+                    let p = people[i]
+                    visible[.person(p.label), default: 0] += area
+                    pictures.append((s.crop, p.label, area))
+
+                    if gap > backAfter {
+                        let when = FaceIdentityLayer.clock.string(from: now.addingTimeInterval(-gap))
+                        notes.append("\(p.displayName) is back — last here \(when)")
+                        EventLog.action("faces.person.back",
+                                        ["label": p.label, "named": p.name != nil,
+                                         "gapMinutes": Int(gap / 60)])
+                    }
+
+                    let familiar = p.sightings >= familiarAfter
+                    if familiar || p.name != nil { familiarNow += 1 } else { strangersNow += 1 }
+                    let label: String
+                    if let name = p.name {
+                        label = name
+                    } else if familiar {
+                        label = "#\(p.label) familiar"
+                    } else {
+                        label = "#\(p.label) seen \(p.sightings)x"
+                    }
+                    out.shapes.append(.box(s.face.boundingBox, label: label,
+                                           tint: p.name != nil || familiar ? .person : .face))
+
+                } else if let j = provisional.firstIndex(where: {
+                    cosine(s.vector, $0.vector) >= matchThreshold
+                }) {
+                    provisional[j].sightings += 1
+                    provisional[j].at = now
+                    for k in provisional[j].vector.indices {
+                        provisional[j].vector[k] = provisional[j].vector[k] * 0.6 + s.vector[k] * 0.4
+                    }
+                    strangersNow += 1
+
+                    if provisional[j].sightings >= enrolAfter {
+                        let label = nextLabel
+                        nextLabel += 1
+                        let pv = provisional[j]
+                        people.append(FaceGallery.Person(
+                            label: label, vector: pv.vector, sightings: pv.sightings,
+                            firstSeen: now, lastSeen: now,
+                            name: nil, nameIsManual: nil,
+                            // A name heard before the face was enrolled is not lost.
+                            nameVotes: pv.nameVotes.isEmpty ? nil : pv.nameVotes,
+                            thumbArea: nil))
+                        provisional.remove(at: j)
+                        visible[.person(label), default: 0] += area
+                        pictures.append((s.crop, label, area))
+                        out.shapes.append(.box(s.face.boundingBox, label: "#\(label) new",
+                                               tint: .alert))
+                        notes.append("a face not seen before (#\(label))")
+                        EventLog.action("faces.person.new", ["label": label])
+                        if now.timeIntervalSince(lastAlert) > 60 {
+                            lastAlert = now
+                            out.alert = "Unfamiliar face"
+                        }
+                    } else {
+                        visible[.provisional(provisional[j].key), default: 0] += area
+                        out.shapes.append(.box(s.face.boundingBox, label: "…", tint: .face))
                     }
                 } else {
-                    out.shapes.append(.box(face.boundingBox, label: "…", tint: .face))
+                    let pv = Provisional(vector: s.vector, sightings: 1, at: now)
+                    provisional.append(pv)
+                    visible[.provisional(pv.key), default: 0] += area
+                    strangersNow += 1
+                    out.shapes.append(.box(s.face.boundingBox, label: "…", tint: .face))
                 }
-            } else {
-                provisional.append(Provisional(vector: vector, sightings: 1, at: now))
-                strangersNow += 1
-                out.shapes.append(.box(face.boundingBox, label: "…", tint: .face))
             }
+
+            // Remember who was in view, then settle any names heard long enough
+            // ago that the faces around them are known.
+            if !visible.isEmpty { recent.append((now, visible)) }
+            recent.removeAll { now.timeIntervalSince($0.at) > 8 }
+            applyHearings(now: now, people: &people, notes: &notes)
+
+            // Unnamed faces not seen for a fortnight are forgotten so the gallery
+            // does not grow until everything matches something. Named people are
+            // kept — the point of a name is recognising them months later.
+            people.removeAll {
+                $0.name == nil && now.timeIntervalSince($0.lastSeen) > 14 * 86_400
+            }
+            if people.count > 500 {
+                let drop = people.enumerated()
+                    .filter { $0.element.name == nil }
+                    .sorted { $0.element.lastSeen < $1.element.lastSeen }
+                    .prefix(people.count - 500)
+                    .map(\.element.label)
+                people.removeAll { drop.contains($0.label) }
+            }
+            onFile = people.count
+            namedOnFile = people.filter { $0.name != nil }.count
         }
 
-        // Forget faces not seen for a fortnight, so the gallery does not grow
-        // until everything matches something.
-        gallery.removeAll { now.timeIntervalSince($0.lastSeen) > 14 * 86_400 }
-        if gallery.count > 300 { gallery.removeFirst(gallery.count - 300) }
-        // Elapsed time, not a modulo of the wall clock. The old test only saved on
-        // the handful of runs that happened to land on an exact multiple of thirty
-        // seconds, so whether the gallery survived the app being killed came down
-        // to timing luck.
-        if now.timeIntervalSince(lastSaved) > 30 {
-            lastSaved = now
-            saveGallery()
+        for (img, label, area) in pictures { gallery.offerThumbnail(img, label: label, area: area) }
+        gallery.saveIfDue()
+
+        if gallery.learnNames, let problem = SpeechHub.shared.problem, !speechProblemShown {
+            speechProblemShown = true
+            notes.append("can't listen for names: \(problem)")
         }
 
-        // Live: who is in front of the camera. Total: how big the stored gallery
-        // is. These used to be one number — the gallery size — so the toggle read
-        // "37 known" with nobody in the room, which is a true statement about the
-        // database and a false one about the scene.
+        guard !faces.isEmpty || !notes.isEmpty else { return nil }
+
         if familiarNow > 0 && strangersNow > 0 {
             out.badge = "\(familiarNow) known · \(strangersNow) not"
         } else if familiarNow > 0 {
-            out.badge = "\(familiarNow) familiar"
+            out.badge = "\(familiarNow) known"
         } else if strangersNow > 0 {
-            out.badge = "\(strangersNow) unrecognised"
-        } else {
+            out.badge = "\(strangersNow) new"
+        } else if !faces.isEmpty {
             out.badge = "\(faces.count) face\(faces.count == 1 ? "" : "s")"
         }
-        out.total = gallery.isEmpty ? nil : "\(gallery.count) on file"
+        if onFile > 0 {
+            out.total = namedOnFile > 0 ? "\(onFile) on file · \(namedOnFile) named"
+                                        : "\(onFile) on file"
+        }
         out.lines = notes
         return out.isEmpty ? nil : out
+    }
+
+    /// Ties each heard name to whoever was in view around the moment it was said.
+    ///
+    /// A hearing waits a second before it is settled, so a face that turns
+    /// toward the camera just after its name is called still gets the credit.
+    /// Its weight is split across everyone in view, in proportion to how much of
+    /// the window each was there and how close — the person being greeted is
+    /// usually the one walking up to the camera.
+    private func applyHearings(now: Date, people: inout [FaceGallery.Person],
+                               notes: inout [String]) {
+        var keep: [NameSpotter.Hearing] = []
+        for h in hearings {
+            let age = now.timeIntervalSince(h.at)
+            if age < 1.0 { keep.append(h); continue }
+            if age > 7 { continue }
+
+            let window = recent.filter { $0.at >= h.at.addingTimeInterval(-5) &&
+                                         $0.at <= h.at.addingTimeInterval(1.5) }
+            guard !window.isEmpty else { continue }
+            var weight: [Who: Double] = [:]
+            for frame in window {
+                for (who, area) in frame.who { weight[who, default: 0] += area.squareRoot() }
+            }
+            let total = weight.values.reduce(0, +)
+            guard total > 0 else { continue }
+
+            for (who, w) in weight {
+                let vote = h.strength * Float(w / total)
+                switch who {
+                case .person(let label):
+                    guard let i = people.firstIndex(where: { $0.label == label }) else { continue }
+                    var votes = people[i].nameVotes ?? [:]
+                    votes[h.name, default: 0] += vote
+                    people[i].nameVotes = votes
+                    if people[i].nameIsManual != true,
+                       let winner = settle(votes), winner != people[i].name {
+                        let was = people[i].name
+                        people[i].name = winner
+                        notes.append(was == nil
+                            ? "learned #\(label) is \(winner)"
+                            : "#\(label) is \(winner), not \(was!)")
+                        EventLog.action("faces.person.named",
+                                        ["label": label, "corrected": was != nil])
+                    }
+                case .provisional(let key):
+                    guard let j = provisional.firstIndex(where: { $0.key == key }) else { continue }
+                    provisional[j].nameVotes[h.name, default: 0] += vote
+                }
+            }
+        }
+        hearings = keep
+    }
+
+    /// The leading name, if the evidence for it is strong and clearly ahead.
+    private func settle(_ votes: [String: Float]) -> String? {
+        let ranked = votes.sorted { $0.value > $1.value }
+        guard let top = ranked.first, top.value >= nameNeeds else { return nil }
+        let second = ranked.dropFirst().first?.value ?? 0
+        return top.value >= second * nameLeadRatio ? top.key : nil
     }
 
     private func embed(_ buffer: CVPixelBuffer, with model: MLModel) -> [Float]? {

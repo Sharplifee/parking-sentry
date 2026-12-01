@@ -22,6 +22,12 @@ struct ContentView: View {
     @State private var drawMode: DrawMode?
     @State private var statusExpanded = false
     @State private var panelFocus: LayerGroup?
+    @State private var showMore = false
+    @State private var showPeople = false
+    /// Where the More sheet sends you, opened once it has finished closing —
+    /// presenting one sheet while another is still dismissing is dropped by UIKit.
+    @State private var afterMore: MoreSheet.Destination?
+    @Environment(\.verticalSizeClass) private var verticalSize
 
     var body: some View {
         ZStack {
@@ -105,38 +111,9 @@ struct ContentView: View {
             // Chrome: status on top, tools down the right edge, the layer dock
             // and the one big control at the bottom. Nothing important lives in
             // a menu any more.
-            VStack(spacing: Style.gap) {
-                StatusBar(expanded: $statusExpanded)
-                    .environmentObject(engine)
-
-                HStack(alignment: .top) {
-                    Spacer()
-                    ToolRail(drawMode: $drawMode,
-                             onFlip: { engine.flipCamera(); pinchStart = 1 },
-                             onStealth: { enterStealth() },
-                             onWall: { showWall = true },
-                             onSource: { showSource = true })
-                        .environmentObject(engine)
-                        .environmentObject(settings)
-                }
-
-                Spacer(minLength: 0)
-
-                if settings.glassMode {
-                    GlassPanel(editing: $drawingGlassRegion)
-                        .environmentObject(engine)
-                        .environmentObject(settings)
-                }
-
-                LayerDock { group in
-                    panelFocus = group
-                    showLayers = true
-                }
-
-                controls
-            }
-            .padding(.horizontal, Style.inset)
-            .padding(.vertical, 8)
+            chrome
+                .padding(.horizontal, Style.inset)
+                .padding(.vertical, 8)
 
             if remote.stealth {
                 // Blacks out this device only. Detection, alerts and the peer
@@ -178,11 +155,104 @@ struct ContentView: View {
                 .environmentObject(settings)
         }
         .fullScreenCover(isPresented: $showWelcome) { WelcomeView() }
+        .sheet(isPresented: $showMore, onDismiss: openAfterMore) {
+            MoreSheet { choice in
+                afterMore = choice
+                showMore = false
+            }
+            .environmentObject(engine)
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showPeople) { PeopleView() }
         .onChange(of: router.openCourtMarking) { _, open in
             if open { drawMode = .court; router.openCourtMarking = false }
         }
         .onChange(of: router.openRecordings) { _, open in
             if open { showClips = true; router.openRecordings = false }
+        }
+    }
+
+    @ViewBuilder
+    private var chrome: some View {
+        if verticalSize == .compact {
+            // Landscape on a phone is about 390 points tall. The portrait stack —
+            // status, a six-button rail, the layer dock and the controls — needs
+            // about 510, so it overflowed both ends: the status line went off the
+            // top and Start watching off the bottom where it could not be tapped.
+            // Here the rail stands beside everything else instead of above it.
+            HStack(alignment: .top, spacing: Style.gap) {
+                VStack(spacing: Style.gap) {
+                    HStack(spacing: 0) {
+                        StatusBar(expanded: $statusExpanded)
+                            .environmentObject(engine)
+                            .frame(maxWidth: 440)
+                        Spacer(minLength: 0)
+                    }
+                    Spacer(minLength: 0)
+                    if settings.glassMode {
+                        GlassPanel(editing: $drawingGlassRegion)
+                            .environmentObject(engine)
+                            .environmentObject(settings)
+                    }
+                    LayerDock { group in
+                        panelFocus = group
+                        showLayers = true
+                    }
+                    controls
+                }
+                // Scrolls only if a very short screen still cannot fit it, so the
+                // rail can never push anything else off the display again.
+                ScrollView(.vertical, showsIndicators: false) {
+                    toolRail.padding(.vertical, 2)
+                }
+                .frame(width: Style.control + 8)
+            }
+        } else {
+            VStack(spacing: Style.gap) {
+                StatusBar(expanded: $statusExpanded)
+                    .environmentObject(engine)
+
+                HStack(alignment: .top) {
+                    Spacer()
+                    toolRail
+                }
+
+                Spacer(minLength: 0)
+
+                if settings.glassMode {
+                    GlassPanel(editing: $drawingGlassRegion)
+                        .environmentObject(engine)
+                        .environmentObject(settings)
+                }
+
+                LayerDock { group in
+                    panelFocus = group
+                    showLayers = true
+                }
+
+                controls
+            }
+        }
+    }
+
+    private var toolRail: some View {
+        ToolRail(drawMode: $drawMode,
+                 onFlip: { engine.flipCamera(); pinchStart = 1 },
+                 onStealth: { enterStealth() },
+                 onWall: { showWall = true },
+                 onSource: { showSource = true })
+            .environmentObject(engine)
+            .environmentObject(settings)
+    }
+
+    private func openAfterMore() {
+        guard let choice = afterMore else { return }
+        afterMore = nil
+        switch choice {
+        case .people: showPeople = true
+        case .pair: showMesh = true
+        case .settings: showSettings = true
+        case .howItWorks: showWelcome = true
         }
     }
 
@@ -204,28 +274,11 @@ struct ContentView: View {
             SentryToolButton(icon: "list.bullet.rectangle", label: "Detections",
                              badge: engine.events.count) { showLog = true }
 
-            Menu {
-                Button { showMesh = true } label: {
-                    Label("Pair a device", systemImage: "antenna.radiowaves.left.and.right")
-                }
-                Button { showSettings = true } label: {
-                    Label("Settings", systemImage: "slider.horizontal.3")
-                }
-                Button { engine.relearnBackground() } label: {
-                    Label("Relearn background", systemImage: "arrow.clockwise")
-                }
-                Button { showWelcome = true } label: {
-                    Label("How this works", systemImage: "questionmark.circle")
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 18, weight: .medium))
-                    .frame(width: Style.control, height: Style.control)
-                    .foregroundStyle(.white)
-                    .sentryGlass(Circle(), interactive: true)
-                    .contentShape(Circle())
-            }
-            .accessibilityLabel("More")
+            // A button and a sheet, not a Menu. This was the one control on the
+            // bottom row built as a Menu with interactive glass on its label, and
+            // the one that did nothing when tapped; every plain Button beside it
+            // worked.
+            SentryToolButton(icon: "ellipsis", label: "More") { showMore = true }
         }
     }
 

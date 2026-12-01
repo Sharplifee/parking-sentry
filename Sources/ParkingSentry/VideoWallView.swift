@@ -10,6 +10,7 @@ struct VideoWallView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var stealth = false
     @State private var focused: MCPeerID?
+    @State private var commandsFor: MCPeerID?
     @State private var priorBrightness: CGFloat = UIScreen.main.brightness
 
     var body: some View {
@@ -133,19 +134,27 @@ struct VideoWallView: View {
                     .sentryGlass(Circle(), interactive: true)
                     .contentShape(Circle())
             }
-            Menu {
+            // A button and a dialog rather than a Menu with interactive glass on
+            // its label — the construction that left the camera screen's More
+            // button dead to taps.
+            Button { commandsFor = p } label: {
+                Image(systemName: "moon.circle")
+                    .frame(width: Style.touch, height: Style.touch)
+                    .sentryGlass(Circle(), interactive: true)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .confirmationDialog(p.displayName,
+                                isPresented: Binding(get: { commandsFor == p },
+                                                     set: { if !$0 { commandsFor = nil } }),
+                                titleVisibility: .visible) {
                 Button("Blackout that screen") { mesh.send(command: "stealthOn", to: p) }
                 Button("Wake that screen") { mesh.send(command: "stealthOff", to: p) }
-                Divider()
                 Button("Start sending its video") { mesh.send(command: "shareOn", to: p) }
                 Button("Stop sending its video") { mesh.send(command: "shareOff", to: p) }
-                Divider()
                 Button("Run my layers on its camera") {
                     DetectionEngine.shared?.usePeerFeed(peer: p)
                 }
-            } label: {
-                Image(systemName: "moon.circle")
-                    .padding(9).sentryGlass(Circle(), interactive: true)
             }
 
             Image(systemName: mesh.talkingTo == p ? "mic.fill" : "mic")

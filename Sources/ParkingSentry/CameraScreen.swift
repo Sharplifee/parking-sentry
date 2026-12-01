@@ -188,6 +188,7 @@ struct ToolRail: View {
     let onStealth: () -> Void
     let onWall: () -> Void
     let onSource: () -> Void
+    @State private var showDraw = false
 
     var body: some View {
         SentryGlassGroup(spacing: 8) {
@@ -197,28 +198,19 @@ struct ToolRail: View {
                              : "arrow.triangle.2.circlepath.camera",
                              label: "Flip camera", action: onFlip)
 
-            Menu {
-                Button { drawMode = .zone } label: {
-                    Label("Zone to watch", systemImage: "rectangle.dashed")
-                }
-                Button { drawMode = .line } label: {
-                    Label("Line to count crossings", systemImage: "line.diagonal")
-                }
-                Button { drawMode = .court } label: {
-                    Label("Tennis court", systemImage: "square.dashed")
-                }
-                Button { drawMode = .redaction } label: {
-                    Label("Area to never record", systemImage: "eye.slash")
-                }
-            } label: {
-                Image(systemName: "pencil.and.outline")
-                    .font(.system(size: 18, weight: .medium))
-                    .frame(width: Style.control, height: Style.control)
-                    .foregroundStyle(.white)
-                    .sentryGlass(Circle(), interactive: true)
-                    .contentShape(Circle())
+            // A button that opens a dialog, not a Menu — the same construction
+            // as the More button, which did nothing when tapped. Every plain
+            // Button in the app works; these two Menus were the exceptions.
+            SentryToolButton(icon: "pencil.and.outline", label: "Draw on the feed") {
+                showDraw = true
             }
-            .accessibilityLabel("Draw on the feed")
+            .confirmationDialog("Draw on the feed", isPresented: $showDraw,
+                                titleVisibility: .visible) {
+                Button("Zone to watch") { drawMode = .zone }
+                Button("Line to count crossings") { drawMode = .line }
+                Button("Tennis court") { drawMode = .court }
+                Button("Area to never record") { drawMode = .redaction }
+            }
 
             SentryToolButton(icon: settings.glassMode ? "car.fill" : "car",
                              label: "Tinted glass mode",
@@ -274,5 +266,68 @@ struct ArmButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(engine.isRunning ? "Stop watching" : "Start watching")
+    }
+}
+
+
+// MARK: - More
+
+/// Everything that is not used every minute, as large rows rather than a menu.
+struct MoreSheet: View {
+    enum Destination { case people, pair, settings, howItWorks }
+
+    @EnvironmentObject var engine: DetectionEngine
+    @Environment(\.dismiss) private var dismiss
+    let choose: (Destination) -> Void
+    @State private var relearned = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                row("People", detail: "Faces and names this phone remembers",
+                    icon: "person.2.fill") { choose(.people) }
+                row("Pair a device", detail: "Link another phone or iPad",
+                    icon: "antenna.radiowaves.left.and.right") { choose(.pair) }
+                row("Settings", detail: "Sensitivity, alerts, recording",
+                    icon: "slider.horizontal.3") { choose(.settings) }
+                row(relearned ? "Background relearned" : "Relearn background",
+                    detail: "Use after moving the camera",
+                    icon: relearned ? "checkmark.circle.fill" : "arrow.clockwise") {
+                    engine.relearnBackground()
+                    EventLog.action("more.relearnBackground", [:])
+                    withAnimation { relearned = true }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { dismiss() }
+                }
+                row("How this works", detail: "A short tour",
+                    icon: "questionmark.circle") { choose(.howItWorks) }
+            }
+            .navigationTitle("More")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
+            }
+        }
+    }
+
+    private func row(_ title: String, detail: String, icon: String,
+                     action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 18))
+                    .frame(width: 28)
+                    .foregroundStyle(.tint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.body)
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.caption).foregroundStyle(.tertiary)
+            }
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }

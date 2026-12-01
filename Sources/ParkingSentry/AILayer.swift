@@ -367,10 +367,15 @@ protocol AudioAILayer: AILayer {
     func process(buffer: AVAudioPCMBuffer, at time: AVAudioTime) -> LayerOutput?
     /// Audio layers that own a stream analyzer need to know when they stop.
     func reset()
+    /// False when the layer is on but does not currently need the microphone —
+    /// face memory with name learning switched off, for instance — so the mic is
+    /// not tapped and the recording indicator stays dark.
+    var wantsAudio: Bool { get }
 }
 
 extension AudioAILayer {
     func reset() {}
+    var wantsAudio: Bool { true }
 }
 
 /// Post-processing over the main pipeline's tracks. No model, negligible cost, so
@@ -777,6 +782,8 @@ final class LayerRegistry: ObservableObject {
     /// Does any active layer need audio buffers? The mic is only tapped if so.
     var needsAudio: Bool {
         let active = liveActiveSnapshot
-        return all.contains { active.contains($0.id) && $0 is AudioAILayer }
+        return all.contains {
+            active.contains($0.id) && (($0 as? AudioAILayer)?.wantsAudio ?? false)
+        }
     }
 }
