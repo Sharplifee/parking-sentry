@@ -34,6 +34,12 @@ final class FaceGallery: ObservableObject, @unchecked Sendable {
         /// Face area of the stored picture, so a bigger, closer sighting can
         /// replace a small one.
         var thumbArea: Double?
+        /// Same person, same id on every camera in the shared group. Local
+        /// `label` numbers are per phone; this is what the sync matches on.
+        var uid: String?
+        /// Last local change worth sending — a sighting, a name, a new picture.
+        var changedAt: Date?
+        var thumbAt: Date?
         var id: Int { label }
 
         var displayName: String { name ?? "Person #\(label)" }
@@ -60,6 +66,53 @@ final class FaceGallery: ObservableObject, @unchecked Sendable {
             bump(force: true)
         }
     }
+
+    // MARK: - Sharing between cameras
+
+    /// The private group every camera of Connor's shares one face list with —
+    /// his and Kelvin's devices at the business locations. The server only
+    /// answers to this code; without it nothing can be read or written.
+    static let defaultGroup = "ec28301f90089b902ecb0cc5fa09d311"
+    private let groupKey = "faces.sharedGroup"
+    private let shareKey = "faces.shareWithGroup"
+
+    var shareWithGroup: Bool {
+        get { UserDefaults.standard.object(forKey: shareKey) as? Bool ?? true }
+        set {
+            UserDefaults.standard.set(newValue, forKey: shareKey)
+            EventLog.action("faces.share.set", ["on": newValue])
+            if newValue { FaceSync.shared.syncSoon() }
+            bump(force: true)
+        }
+    }
+
+    var groupCode: String {
+        get { UserDefaults.standard.string(forKey: groupKey) ?? FaceGallery.defaultGroup }
+        set {
+            UserDefaults.standard.set(newValue, forKey: groupKey)
+            FaceSync.shared.resetCursor()
+            bump(force: true)
+        }
+    }
+
+    /// Forgotten people still to be removed from the other cameras.
+    private var pendingTombstones: [String] = []
+
+    private func tombstone(_ uids: [String]) {
+        guard !uids.isEmpty else { return }
+        lock.withLock { pendingTombstones.append(contentsOf: uids) }
+        FaceSync.shared.syncSoon()
+    }
+
+    func takeTombstones() -> [String] {
+        lock.withLock { let t = pendingTombstones; pendingTombstones = []; return t }
+    }
+
+    func returnTombstones(_ t: [String]) {
+        lock.withLock { pendingTombstones.insert(contentsOf: t, at: 0) }
+    }
+
+    func publishChange() { bump(force: true) }
 
     private init() {}
 
@@ -120,6 +173,7 @@ final class FaceGallery: ObservableObject, @unchecked Sendable {
         guard let data = try? Data(contentsOf: galleryURL),
               let decoded = try? JSONDecoder().decode([Person].self, from: data) else { return }
         people = decoded
+        for i in people.indices where people[i].uid == nil { people[i].uid = UUID().uuidString }
         nextLabel = (people.map(\.label).max() ?? 0) + 1
     }
 
@@ -138,6 +192,7 @@ final class FaceGallery: ObservableObject, @unchecked Sendable {
             people[i].name = trimmed.isEmpty ? nil : trimmed
             people[i].nameIsManual = !trimmed.isEmpty
             if trimmed.isEmpty { people[i].nameVotes = nil }
+            people[i].changedAt = Date()
         }
         EventLog.action("faces.person.renamed", ["label": label, "named": !trimmed.isEmpty])
         saveIfDue(force: true)
@@ -145,7 +200,12 @@ final class FaceGallery: ObservableObject, @unchecked Sendable {
     }
 
     func forget(_ label: Int) {
-        mutate { people, _ in people.removeAll { $0.label == label } }
+        let uid: String? = mutate { people, _ in
+            let u = people.first { $0.label == label }?.uid
+            people.removeAll { $0.label == label }
+            return u
+        }
+        if let uid { tombstone([uid]) }
         try? FileManager.default.removeItem(at: thumbnailURL(for: label))
         EventLog.action("faces.person.forgotten", ["label": label])
         saveIfDue(force: true)
@@ -153,7 +213,12 @@ final class FaceGallery: ObservableObject, @unchecked Sendable {
     }
 
     func forgetEveryone() {
-        mutate { people, next in people.removeAll(); next = 1 }
+        let uids: [String] = mutate { people, next in
+            let u = people.compactMap(\.uid)
+            people.removeAll(); next = 1
+            return u
+        }
+        tombstone(uids)
         try? FileManager.default.removeItem(at: folder)
         try? FileManager.default.removeItem(at: galleryURL)
         EventLog.action("faces.gallery.cleared", [:])
@@ -169,6 +234,7 @@ final class FaceGallery: ObservableObject, @unchecked Sendable {
             guard let i = people.firstIndex(where: { $0.label == label }) else { return false }
             if let a = people[i].thumbArea, a >= area * 0.9 { return false }
             people[i].thumbArea = area
+            people[i].thumbAt = Date()
             dirty = true
             return true
         }

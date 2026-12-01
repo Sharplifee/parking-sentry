@@ -224,6 +224,12 @@ public final class EventLog: @unchecked Sendable {
 
     private var config: Config?
     private let queue = DispatchQueue(label: "event-log", qos: .utility)
+
+    /// The backend this app was configured with, for other features (the shared
+    /// face list) that talk to the same project. Nil until configure() has run.
+    public static var backend: (url: String, apiKey: String)? {
+        shared.queue.sync { shared.config.map { ($0.url, $0.apiKey) } }
+    }
     private var buffer: [Data] = []   // one JSON-encoded event per element (Sendable, cheap to spill)
     private var timer: DispatchSourceTimer?
     private var observersInstalled = false

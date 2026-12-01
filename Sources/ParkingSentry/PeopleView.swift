@@ -11,6 +11,7 @@ struct PeopleView: View {
     @State private var draftName = ""
     @State private var confirmForgetAll = false
     @State private var learnNames = FaceGallery.shared.learnNames
+    @State private var share = FaceGallery.shared.shareWithGroup
 
     private static let sameDay: DateFormatter = {
         let f = DateFormatter(); f.dateFormat = "h:mm a"; return f
@@ -37,6 +38,16 @@ struct PeopleView: View {
                     Text("With \"Remember faces and names\" on, the app listens on this phone for a name being said — \"hey Mike\", \"this is Sarah\" — and gives it to whoever is in view. It only names someone once it has heard the same name with them more than once.")
                 }
 
+                Section {
+                    Toggle("Share with my other cameras", isOn: $share)
+                        .onChange(of: share) { _, on in gallery.shareWithGroup = on }
+                    if share {
+                        LabeledContent("Status", value: syncStatus)
+                    }
+                } footer: {
+                    Text("Every camera running this app in your group uses one list of faces and names, so someone seen at one location is recognized at the other. Forgetting someone removes them from every camera.")
+                }
+
                 if everyone.isEmpty {
                     Section {
                         Text("Nobody yet. Switch on \"Remember faces and names\" in Layers and point the camera at people.")
@@ -58,6 +69,8 @@ struct PeopleView: View {
                 }
             }
             .navigationTitle("People")
+            .onAppear { FaceSync.shared.start(); FaceSync.shared.syncSoon() }
+            .refreshable { FaceSync.shared.syncSoon() }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if !everyone.isEmpty {
@@ -72,7 +85,7 @@ struct PeopleView: View {
                                 titleVisibility: .visible) {
                 Button("Forget everyone", role: .destructive) { gallery.forgetEveryone() }
             } message: {
-                Text("Every face, name and picture on this phone is deleted.")
+                Text("Every face, name and picture is deleted from this phone and from your other cameras.")
             }
             .alert("Name", isPresented: Binding(get: { editing != nil },
                                                 set: { if !$0 { editing = nil } })) {
@@ -127,6 +140,12 @@ struct PeopleView: View {
         }
         .frame(width: 48, height: 48)
         .clipShape(Circle())
+    }
+
+    private var syncStatus: String {
+        let sync = FaceSync.shared
+        if let t = sync.lastSuccess { return "\(sync.lastResult) · \(when(t))" }
+        return sync.lastResult
     }
 
     private func when(_ d: Date) -> String {

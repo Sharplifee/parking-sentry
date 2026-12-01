@@ -201,6 +201,7 @@ final class FaceIdentityLayer: ModelBackedLayer, VideoAILayer, AudioAILayer {
     func warm() {
         ensureModel()
         gallery.loadIfNeeded()
+        FaceSync.shared.start()
     }
 
     func cool() {
@@ -288,6 +289,7 @@ final class FaceIdentityLayer: ModelBackedLayer, VideoAILayer, AudioAILayer {
                     let gap = now.timeIntervalSince(people[i].lastSeen)
                     people[i].sightings += 1
                     people[i].lastSeen = now
+                    people[i].changedAt = now
                     // Track lighting and angle instead of drifting out of match.
                     for k in people[i].vector.indices {
                         people[i].vector[k] = people[i].vector[k] * 0.9 + s.vector[k] * 0.1
@@ -337,7 +339,7 @@ final class FaceIdentityLayer: ModelBackedLayer, VideoAILayer, AudioAILayer {
                             name: nil, nameIsManual: nil,
                             // A name heard before the face was enrolled is not lost.
                             nameVotes: pv.nameVotes.isEmpty ? nil : pv.nameVotes,
-                            thumbArea: nil))
+                            thumbArea: nil, uid: UUID().uuidString, changedAt: now))
                         provisional.remove(at: j)
                         visible[.person(label), default: 0] += area
                         pictures.append((s.crop, label, area))
@@ -450,6 +452,7 @@ final class FaceIdentityLayer: ModelBackedLayer, VideoAILayer, AudioAILayer {
                        let winner = settle(votes), winner != people[i].name {
                         let was = people[i].name
                         people[i].name = winner
+                        people[i].changedAt = now
                         notes.append(was == nil
                             ? "learned #\(label) is \(winner)"
                             : "#\(label) is \(winner), not \(was!)")
