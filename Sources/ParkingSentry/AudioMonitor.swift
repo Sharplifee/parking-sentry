@@ -11,9 +11,14 @@ import Accelerate
 /// Apple gives no calibrated SPL, only dBFS relative to full scale. The offset
 /// below maps that onto an approximate dB SPL for iPhone-class mics; treat the
 /// number as a good relative meter, not a certified sound-level reading.
-final class AudioMonitor {
+/// `@unchecked Sendable` with a lock, because the lifecycle genuinely spans
+/// threads: `start()` and `stop()` are called from the capture queue,
+/// `finishStart()` runs on the main actor once the session is configured, and
+/// `isRunning` is read from the capture queue on every frame.
+final class AudioMonitor: @unchecked Sendable {
 
     private let engine = AVAudioEngine()
+    private let lifecycle = NSLock()
     private var running = false
 
     /// dBFS -> approximate dB SPL. Apple's mics clip around 120 dB SPL.
@@ -43,16 +48,85 @@ final class AudioMonitor {
     /// How far above the learned ambient level counts as an event.
     var transientMarginDB: Float = 14
 
-    var isRunning: Bool { running }
+    var isRunning: Bool { lifecycle.withLock { running } }
+    /// A start is in flight. Without this the per-frame caller in
+    /// DetectionEngine.runLayers queues a fresh attempt on every single frame
+    /// while the first one is still waiting on the main actor.
+    private var starting = false
+    /// Don't retry instantly when there is genuinely no input to tap.
+    private var nextAttempt = Date.distantPast
 
-    func start() throws {
-        guard !running else { return }
-        // The session is owned centrally; configuring it here used to clobber
-        // the intercom's voice-chat mode and vice versa.
-        Task { @MainActor in AudioSessionCoordinator.shared.beginMetering() }
+    /// Starts metering, or gives up quietly until the next attempt window.
+    ///
+    /// This used to `throw` and the two callers wrapped it in do/catch, which was
+    /// worthless: `installTap` reports a bad format by raising an Objective-C
+    /// exception, and a Swift `catch` cannot catch one. It aborts the process.
+    /// Build 181 died exactly that way — SIGABRT out of
+    /// AVAudioEngineGraph::InstallTapOnNode, 79 seconds after launch, on the
+    /// capture queue.
+    ///
+    /// The cause was an ordering bug. The audio session is owned by a MainActor
+    /// coordinator, so `beginMetering()` could only be reached through a
+    /// `Task { @MainActor }` — which is fire-and-forget. The next two lines then
+    /// read `inputNode.outputFormat(forBus: 0)` and installed a tap immediately,
+    /// on the capture queue, before that Task had run. Until the coordinator
+    /// switches the category to `.playAndRecord` the session is on `.playback`,
+    /// which has no input route at all, so the format came back with a sample
+    /// rate and channel count of zero and `installTap` raised on it.
+    ///
+    /// So: wait for the session to actually be configured, then check the format
+    /// before handing it to AVAudioEngine rather than finding out by crashing.
+    func start() {
+        let go: Bool = lifecycle.withLock {
+            guard !running, !starting, Date() >= nextAttempt else { return false }
+            starting = true
+            return true
+        }
+        guard go else { return }
+        Task { @MainActor in
+            // The session is owned centrally; configuring it here used to clobber
+            // the intercom's voice-chat mode and vice versa. This now completes
+            // before anything looks at the input node.
+            AudioSessionCoordinator.shared.beginMetering()
+            self.finishStart()
+        }
+    }
+
+    /// Runs only once the session is configured for recording.
+    private func finishStart() {
+        let proceed: Bool = lifecycle.withLock {
+            guard starting else { return false }   // a stop() landed first
+            starting = false
+            return !running
+        }
+        guard proceed else { return }
+
+        let session = AVAudioSession.sharedInstance()
+        guard session.isInputAvailable else {
+            // No microphone route — another app may hold it exclusively, or
+            // there is no input on this device. Try again shortly.
+            lifecycle.withLock { nextAttempt = Date().addingTimeInterval(2) }
+            EventLog.action("layer.audio.start.deferred", ["reason": "no input route"])
+            return
+        }
 
         let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
+        var format = input.outputFormat(forBus: 0)
+        if !AudioMonitor.usable(format) {
+            // Fall back to what the hardware says it has; outputFormat can still
+            // report nothing for a moment after the route changes.
+            format = input.inputFormat(forBus: 0)
+        }
+        guard AudioMonitor.usable(format) else {
+            // This is the exact condition that used to abort the process.
+            lifecycle.withLock { nextAttempt = Date().addingTimeInterval(2) }
+            EventLog.action("layer.audio.start.deferred",
+                            ["reason": "input format not ready",
+                             "sampleRate": format.sampleRate,
+                             "channels": format.channelCount])
+            return
+        }
+
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, when in
             self?.process(buffer)
@@ -62,18 +136,38 @@ final class AudioMonitor {
             LayerRegistry.shared.runAudio(buffer: buffer, at: when)
         }
         engine.prepare()
-        try engine.start()
-        running = true
+        do {
+            try engine.start()
+        } catch {
+            // This one IS a Swift error, so it really is catchable.
+            input.removeTap(onBus: 0)
+            lifecycle.withLock { nextAttempt = Date().addingTimeInterval(2) }
+            EventLog.error(error, name: "layer.audio.engineStart")
+            return
+        }
+        lifecycle.withLock { running = true }
+    }
+
+    /// AVAudioEngine raises rather than returning an error when either of these
+    /// is zero, so they have to be checked before the tap goes on.
+    private static func usable(_ f: AVAudioFormat) -> Bool {
+        f.sampleRate > 0 && f.channelCount > 0
     }
 
     func stop() {
-        // Guard first. Releasing the shared audio session on a stop() that was a
-        // no-op could tear metering out from under whatever still had it.
-        guard running else { return }
+        // Cancel a start that has not landed yet, so it cannot install a tap
+        // after the caller asked for the microphone to be released.
+        let wasRunning: Bool = lifecycle.withLock {
+            starting = false
+            return running
+        }
+        // Guard after that. Releasing the shared audio session on a stop() that
+        // was a no-op could tear metering out from under whatever still had it.
+        guard wasRunning else { return }
         Task { @MainActor in AudioSessionCoordinator.shared.endMetering() }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
-        running = false
+        lifecycle.withLock { running = false }
         transient = false
         // Relearn on the next start: the device may have been moved somewhere
         // with a completely different noise floor.

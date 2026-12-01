@@ -250,7 +250,7 @@ final class DetectionEngine: NSObject, ObservableObject {
             guard let self else { return }
             if self.session.inputs.isEmpty { self.configure() }
             if !self.session.isRunning { self.session.startRunning() }
-            do { try self.audio.start() } catch { print("audio monitor failed: \(error)") }
+            self.audio.start()
             DispatchQueue.main.async {
                 MeshClient.shared.register(hasLiDAR: self.depthAvailable, hasTrueDepth: self.depthAvailable)
                 self.startHeartbeat()
@@ -952,8 +952,9 @@ final class DetectionEngine: NSObject, ObservableObject {
         // and should release it when the last one is switched off — holding the
         // mic for nothing costs battery and keeps the recording indicator lit.
         if registry.needsAudio, !audio.isRunning {
-            do { try audio.start() }
-            catch { EventLog.error(error, name: "layer.audio.start") }
+            // Cheap to call every frame: start() returns at once while one
+            // attempt is in flight and backs off when there is no input.
+            audio.start()
         } else if !registry.needsAudio, audio.isRunning, !isRunning {
             audio.stop()
         }
