@@ -148,10 +148,21 @@ final class DepthLayer: VideoAILayer {
 
 // MARK: - Thermal
 
-/// No iPhone has a thermal imager and no external one speaks to a stock app without
-/// its vendor's SDK, so this layer exists to say that rather than to leave the
-/// question hanging. The device's own thermal state is genuinely available, and is
-/// what the governor reacts to, so that is what it reports.
+/// No iPhone or iPad has a thermal imager, so this layer exists to answer the
+/// question rather than leave it hanging. The device's own thermal state is
+/// genuinely available, and is what the governor reacts to, so that is what it
+/// reports.
+///
+/// What this layer does NOT rule out: a clip-on thermal camera that presents
+/// itself as a USB Video Class device reaches the app through the ordinary
+/// external-camera path in FeedSource, on a USB-C iPad only (Apple's WWDC23
+/// session 10106: "iPads with USB-C connectors support external cameras... Your
+/// app can use devices that conform to the USB Video Class, or UVC,
+/// specification", and "only iPad supports external cameras"). Every vision
+/// layer would then run on its picture. But UVC carries pixels, not
+/// temperatures, so the heat reading itself would not come through, and a camera
+/// that needs its vendor's SDK is still out of reach. Not tested on any thermal
+/// camera — the UVC path is verified, this particular use of it is not.
 final class ThermalLayer: VideoAILayer {
     let id = "thermal"
     let title = "How hot this device is"
