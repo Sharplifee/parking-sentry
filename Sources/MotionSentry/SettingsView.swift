@@ -213,7 +213,7 @@ struct SettingsView: View {
                     }
                     Button("Test alert") {
                         AlertManager.shared.fire(title: "Test alert",
-                                                 body: "Parking Sentry alert path is working.",
+                                                 body: "MotionSentry alert path is working.",
                                                  snapshot: nil,
                                                  settings: settings)
                     }

@@ -1,4 +1,4 @@
-name: iOS ad hoc build
+name: MotionSentry build
 
 on:
   workflow_dispatch:
@@ -53,15 +53,48 @@ jobs:
           echo "--- identities visible to codesign ---"
           security find-identity -v -p codesigning build.keychain
 
-      - name: Install provisioning profile
+      - name: Install provisioning profiles
+        # Fetched from Apple by name on every run, so the profiles can be
+        # renewed or renamed at Apple without touching repo secrets. The stored
+        # secrets are only a fallback if Apple can't be reached.
         env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           APPLE_PROVISION_PROFILE: ${{ secrets.APPLE_PROVISION_PROFILE }}
           APPLE_PROVISION_PROFILE_STORE: ${{ secrets.APPLE_PROVISION_PROFILE_STORE }}
         run: |
-          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-          echo "$APPLE_PROVISION_PROFILE" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/adhoc.mobileprovision
-          echo "$APPLE_PROVISION_PROFILE_STORE" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/store.mobileprovision
-          ls -l ~/Library/MobileDevice/Provisioning\ Profiles/
+          D=~/Library/MobileDevice/Provisioning\ Profiles
+          mkdir -p "$D"
+          mkdir -p ~/private_keys
+          echo "$ASC_KEY_P8" | base64 --decode > ~/private_keys/AuthKey_$ASC_KEY_ID.p8
+          pip3 install --quiet --break-system-packages pyjwt cryptography 2>/dev/null || pip3 install --quiet pyjwt cryptography
+          python3 - <<'FETCH' || {
+          import base64, json, os, time, urllib.parse, urllib.request, jwt
+          kid, iss = os.environ["ASC_KEY_ID"], os.environ["ASC_ISSUER_ID"]
+          key = open(os.path.expanduser(f"~/private_keys/AuthKey_{kid}.p8")).read()
+          n = int(time.time())
+          tok = jwt.encode({"iss": iss, "iat": n, "exp": n + 900, "aud": "appstoreconnect-v1"},
+                           key, algorithm="ES256", headers={"kid": kid})
+          out = os.path.expanduser("~/Library/MobileDevice/Provisioning Profiles")
+          for name, file in (("MotionSentry AdHoc", "adhoc"), ("MotionSentry CI", "store")):
+              q = urllib.parse.quote(name)
+              r = urllib.request.Request(
+                  f"https://api.appstoreconnect.apple.com/v1/profiles?filter[name]={q}&fields[profiles]=name,profileState,profileContent",
+                  headers={"Authorization": "Bearer " + tok})
+              rows = [p for p in json.loads(urllib.request.urlopen(r).read())["data"]
+                      if p["attributes"]["profileState"] == "ACTIVE"]
+              if not rows:
+                  raise SystemExit(f"no active profile named {name}")
+              open(f"{out}/{file}.mobileprovision", "wb").write(
+                  base64.b64decode(rows[0]["attributes"]["profileContent"]))
+              print("installed", name)
+          FETCH
+            echo "Apple fetch failed; using stored profiles"
+            echo "$APPLE_PROVISION_PROFILE" | base64 --decode > "$D/adhoc.mobileprovision"
+            echo "$APPLE_PROVISION_PROFILE_STORE" | base64 --decode > "$D/store.mobileprovision"
+          }
+          ls -l "$D"
 
       - name: Generate project and stamp build number
         env:
@@ -72,7 +105,7 @@ jobs:
         run: |
           xcodegen generate
           pip3 install --quiet --break-system-packages pyjwt 2>/dev/null || pip3 install --quiet pyjwt
-          PLIST=Sources/ParkingSentry/Support/Info.plist
+          PLIST=Sources/MotionSentry/Support/Info.plist
           # The run number alone can land on a build number Apple already has,
           # and Apple DROPS a duplicate silently while altool reports success.
           # Apple's highest alone is no safer: a build still being ingested is
@@ -88,11 +121,11 @@ jobs:
 
       - name: Archive
         run: |
-          xcodebuild -project ParkingSentry.xcodeproj \
-            -scheme ParkingSentry \
+          xcodebuild -project MotionSentry.xcodeproj \
+            -scheme MotionSentry \
             -configuration Release \
             -destination 'generic/platform=iOS' \
-            -archivePath build/ParkingSentry.xcarchive \
+            -archivePath build/MotionSentry.xcarchive \
             DEVELOPMENT_TEAM=${{ secrets.APPLE_TEAM_ID }} \
             CODE_SIGN_STYLE=Manual \
             archive
@@ -115,13 +148,13 @@ jobs:
             <key>signingCertificate</key><string>Apple Distribution</string>
             <key>provisioningProfiles</key>
             <dict>
-              <key>com.connor.parkingsentry</key><string>ParkingSentry AdHoc</string>
+              <key>com.connor.parkingsentry</key><string>MotionSentry AdHoc</string>
             </dict>
           </dict>
           </plist>
           PLIST
           xcodebuild -exportArchive \
-            -archivePath build/ParkingSentry.xcarchive \
+            -archivePath build/MotionSentry.xcarchive \
             -exportOptionsPlist /tmp/ExportOptions.plist \
             -exportPath build/export
           ls -lh build/export
@@ -129,7 +162,7 @@ jobs:
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ParkingSentry-ipa
+          name: MotionSentry-ipa
           path: build/export/*.ipa
           retention-days: 30
 
@@ -147,13 +180,13 @@ jobs:
             <key>signingCertificate</key><string>Apple Distribution</string>
             <key>provisioningProfiles</key>
             <dict>
-              <key>com.connor.parkingsentry</key><string>ParkingSentry CI</string>
+              <key>com.connor.parkingsentry</key><string>MotionSentry CI</string>
             </dict>
           </dict>
           </plist>
           PLIST
           xcodebuild -exportArchive \
-            -archivePath build/ParkingSentry.xcarchive \
+            -archivePath build/MotionSentry.xcarchive \
             -exportOptionsPlist /tmp/ExportOptionsStore.plist \
             -exportPath build/store
           ls -lh build/store

@@ -1,4 +1,4 @@
-name: ParkingSentry
+name: MotionSentry
 options:
   bundleIdPrefix: com.connor
   deploymentTarget:
@@ -14,29 +14,29 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: NO
 
 targets:
-  ParkingSentry:
+  MotionSentry:
     type: application
     platform: iOS
     sources:
-      - path: Sources/ParkingSentry
+      - path: Sources/MotionSentry
         excludes:
           - "Support/Info.plist"
-      - path: Sources/ParkingSentry/Support/PrivacyInfo.xcprivacy
+      - path: Sources/MotionSentry/Support/PrivacyInfo.xcprivacy
         buildPhase: resources
       # Explicit, so the CLIP vocabulary cannot be silently classified as
       # anything other than a bundled resource.
-      - path: Sources/ParkingSentry/Resources/clip_merges.txt
+      - path: Sources/MotionSentry/Resources/clip_merges.txt
         buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.connor.parkingsentry
-        PRODUCT_NAME: ParkingSentry
-        INFOPLIST_FILE: Sources/ParkingSentry/Support/Info.plist
+        PRODUCT_NAME: MotionSentry
+        INFOPLIST_FILE: Sources/MotionSentry/Support/Info.plist
         TARGETED_DEVICE_FAMILY: "1,2"
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"
         CODE_SIGN_IDENTITY: "Apple Distribution"
-        PROVISIONING_PROFILE_SPECIFIER: "ParkingSentry AdHoc"
+        PROVISIONING_PROFILE_SPECIFIER: "MotionSentry AdHoc"
         SUPPORTS_MACCATALYST: NO
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         GENERATE_INFOPLIST_FILE: NO
