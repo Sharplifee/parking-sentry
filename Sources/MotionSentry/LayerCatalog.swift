@@ -16,6 +16,7 @@ enum LayerCatalog {
             FaceLayer(),
             BodyPoseLayer(),
             HandPoseLayer(),
+            HandLandmarkerLayer(),
             FaceLandmarkLayer(),
             AnimalLayer(),
             SceneClassifyLayer(),
