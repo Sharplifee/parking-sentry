@@ -21,6 +21,7 @@ enum LayerCatalog {
             AnimalLayer(),
             SceneClassifyLayer(),
             ColourAttributeLayer(),
+            VehicleLayer(),
             SceneTextLayer(),
             PlateLayer(),
             BarcodeLayer(),

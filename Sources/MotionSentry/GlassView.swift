@@ -30,7 +30,7 @@ struct GlassRegionOverlay: View {
                     .offset(x: live.minX, y: live.minY)
 
                 if editing {
-                    Text("drag across the window")
+                    Text("drag across the area")
                         .font(Style.footnote)
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(.black.opacity(0.6), in: Capsule())
@@ -163,7 +163,7 @@ struct GlassPanel: View {
                 Button {
                     editing = true
                 } label: {
-                    Label("Pick the window", systemImage: "viewfinder.rectangular")
+                    Label("Pick the area", systemImage: "viewfinder.rectangular")
                         .font(Style.caption)
                 }
                 .buttonStyle(.bordered)

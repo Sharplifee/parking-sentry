@@ -1096,7 +1096,7 @@ final class DetectionEngine: NSObject, ObservableObject {
         } else if r.contrast < 0.01 {
             verdict = "Picture too flat — back off a foot and aim at the glass from more of an angle"
         } else if r.samples < 45 {
-            verdict = "Learning the window…"
+            verdict = "Warming up…"
         } else if occupied {
             verdict = "Someone is moving inside"
         } else if r.sustained >= threshold * 0.4 {
@@ -1178,10 +1178,10 @@ final class DetectionEngine: NSObject, ObservableObject {
             self.glassSustained = 0
             self.glassOccupied = false
             self.glassImage = nil
-            self.glassVerdict = on ? "Learning the window…" : "Idle"
+            self.glassVerdict = on ? "Warming up…" : "Idle"
             // Keep the queue-side mirror in step, or a paired device reads the
             // previous mode's verdict until the next analysed frame.
-            self.glassVerdictForQueue = on ? "Learning the window…" : "Idle"
+            self.glassVerdictForQueue = on ? "Warming up…" : "Idle"
             self.glassActivityForQueue = 0
             // Boxes from the normal pipeline would otherwise sit frozen on
             // screen for as long as this mode is on.
@@ -1228,7 +1228,7 @@ final class DetectionEngine: NSObject, ObservableObject {
         DispatchQueue.main.async {
             self.glassSustained = 0
             self.glassOccupied = false
-            self.glassVerdict = "Learning the window…"
+            self.glassVerdict = "Warming up…"
         }
     }
 
