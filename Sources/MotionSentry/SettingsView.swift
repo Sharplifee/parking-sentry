@@ -186,6 +186,9 @@ struct SettingsView: View {
                 }
 
                 Section("Recording") {
+                    Toggle("Record the whole session", isOn: $settings.recordFullSession)
+                    Text("Saves the entire time you're watching as one video, in Recordings, ready the moment you stop — not just the seconds around a detection. Needed for practice, where nothing may trigger a detection clip.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Toggle("Save a clip for each detection", isOn: $settings.recordClips)
                     if settings.recordClips {
                         slider("Seconds before", value: $settings.clipPreRoll, range: 2...20, step: 1,

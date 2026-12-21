@@ -14,7 +14,7 @@ struct ClipLibraryView: View {
                 if engine.clipURLs.isEmpty {
                     ContentUnavailableView("No recordings yet",
                         systemImage: "film",
-                        description: Text("A clip is saved automatically each time something is detected, starting a few seconds before the trigger."))
+                        description: Text("With \"Record the whole session\" on, your full watch session is saved here when you stop. Otherwise a clip is saved each time something is detected."))
                 } else {
                     List {
                         Section {

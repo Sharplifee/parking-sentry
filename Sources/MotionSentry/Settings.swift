@@ -75,6 +75,10 @@ final class Settings: ObservableObject {
     @Published var clipPostRoll: Double { didSet { d.set(clipPostRoll, forKey: "clipPostRoll") } }
     /// How many clips to keep before the oldest are deleted.
     @Published var clipRetention: Int { didSet { d.set(clipRetention, forKey: "clipRetention") } }
+    /// Record the entire watch session, not only the seconds around a detection.
+    /// On by default: a practice session with nothing "detected" (hitting against
+    /// a wall) otherwise saves no video at all.
+    @Published var recordFullSession: Bool { didSet { d.set(recordFullSession, forKey: "recordFullSession") } }
 
     // MARK: Layers
     /// Comma-separated words the keyword layer watches for.
@@ -226,6 +230,7 @@ final class Settings: ObservableObject {
         clipPreRoll          = dbl("clipPreRoll", 6.0)
         clipPostRoll         = dbl("clipPostRoll", 8.0)
         clipRetention        = int("clipRetention", 200)
+        recordFullSession    = bool("recordFullSession", true)
         llmQuestion          = str("llmQuestion", "")
         retrievalQuery       = str("retrievalQuery", "")
         textCategories       = str("textCategories", "")

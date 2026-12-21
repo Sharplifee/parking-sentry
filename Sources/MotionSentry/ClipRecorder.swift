@@ -37,6 +37,22 @@ final class ClipRecorder {
     private var currentLabel = "clip"
     private var lastAccepted: TimeInterval = -1
 
+    // MARK: Full-session recording
+    // A streaming writer that runs the whole time the user is watching, so a
+    // session with no detection (hitting against a wall) is still saved. Unlike
+    // the trigger clip above it never buffers frames in memory — each frame is
+    // scaled and appended straight to the file, then released.
+    private var wantSession = false
+    private var sessionLabel = "session"
+    private var sessionWriter: AVAssetWriter?
+    private var sessionInput: AVAssetWriterInput?
+    private var sessionAdaptor: AVAssetWriterInputPixelBufferAdaptor?
+    private var sessionURL: URL?
+    private var sessionStart: Double?
+    private var sessionW = 0, sessionH = 0
+    private var lastSession: TimeInterval = -1
+    private var sessionDropped = 0
+
     var onClipFinished: ((URL) -> Void)?
     /// Fires as soon as the file is opened, so an event can show "recording…"
     /// rather than waiting the full post-roll before it links.
@@ -123,6 +139,107 @@ final class ClipRecorder {
             self.ring.removeAll()
             self.recordingUntil = Date().addingTimeInterval(self.postRoll)
         }
+    }
+
+    /// Begin recording the whole session. The file is opened lazily on the first
+    /// frame, when the frame size is known.
+    func startSession(label: String) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.sessionLabel = label
+            self.wantSession = true
+        }
+    }
+
+    /// Finish and finalise the session file, making it available in the library.
+    func stopSession() {
+        queue.async { [weak self] in self?.finishSession() }
+    }
+
+    func ingestSession(pixelBuffer: CVPixelBuffer, at seconds: Double) {
+        guard seconds.isFinite else { return }
+        feedSession(CIImage(cvPixelBuffer: pixelBuffer), at: seconds)
+    }
+
+    func ingestSession(cgImage: CGImage, at seconds: Double) {
+        guard seconds.isFinite else { return }
+        feedSession(CIImage(cgImage: cgImage), at: seconds)
+    }
+
+    private func feedSession(_ ci: CIImage, at t: Double) {
+        // Thin to the clip frame rate, independently of the trigger-clip ring.
+        guard t - lastSession >= (1.0 / fps) - 0.002 else { return }
+        lastSession = t
+        queue.async { [weak self] in
+            guard let self, self.wantSession else { return }
+            if self.sessionWriter == nil { self.openSession(from: ci) }
+            guard let input = self.sessionInput, let adaptor = self.sessionAdaptor else { return }
+            if self.sessionStart == nil { self.sessionStart = t }
+            let start = self.sessionStart ?? t
+            guard input.isReadyForMoreMediaData else { self.sessionDropped += 1; return }
+            guard let pool = adaptor.pixelBufferPool else { return }
+            var out: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &out)
+            guard let dst = out else { return }
+            // Scale the frame to the session's fixed size so one encode holds the
+            // whole clip even if orientation shifts mid-session.
+            let scaleX = CGFloat(self.sessionW) / max(1, ci.extent.width)
+            let scaleY = CGFloat(self.sessionH) / max(1, ci.extent.height)
+            let scaled = ci.transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
+            self.ciContext.render(scaled, to: dst)
+            adaptor.append(dst, withPresentationTime:
+                CMTime(seconds: max(0, t - start), preferredTimescale: 600))
+        }
+    }
+
+    private func openSession(from ci: CIImage) {
+        let w = Int(ci.extent.width / 2) * 2
+        let h = Int(ci.extent.height / 2) * 2
+        guard w > 0, h > 0 else { return }
+        let stamp = ISO8601DateFormatter().string(from: Date())
+            .replacingOccurrences(of: ":", with: "-")
+        let url = Self.clipsDirectory.appendingPathComponent("\(stamp)_\(sessionLabel).mp4")
+        guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return }
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: w, AVVideoHeightKey: h,
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 6_000_000]
+        ])
+        input.expectsMediaDataInRealTime = true
+        guard writer.canAdd(input) else { return }
+        writer.add(input)
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: w,
+                kCVPixelBufferHeightKey as String: h
+            ])
+        guard writer.startWriting() else { return }
+        writer.startSession(atSourceTime: .zero)
+        sessionWriter = writer; sessionInput = input; sessionAdaptor = adaptor
+        sessionURL = url; sessionW = w; sessionH = h; sessionDropped = 0
+    }
+
+    private func finishSession() {
+        wantSession = false
+        guard let writer = sessionWriter, let input = sessionInput else {
+            sessionWriter = nil; sessionInput = nil; sessionAdaptor = nil
+            sessionURL = nil; sessionStart = nil; lastSession = -1
+            return
+        }
+        let url = sessionURL
+        input.markAsFinished()
+        writer.finishWriting { [weak self] in
+            if writer.status == .completed, let url {
+                DispatchQueue.main.async { self?.onClipFinished?(url) }
+                Self.prune()
+            } else {
+                print("session write failed: \(writer.error?.localizedDescription ?? "unknown")")
+            }
+        }
+        sessionWriter = nil; sessionInput = nil; sessionAdaptor = nil
+        sessionURL = nil; sessionStart = nil; lastSession = -1
     }
 
     private func write() {

@@ -261,6 +261,9 @@ final class DetectionEngine: NSObject, ObservableObject {
                 UIApplication.shared.isIdleTimerDisabled = true
                 self.isRunning = true
                 self.status = "Learning background"
+                if self.settings.recordFullSession {
+                    self.clips.startSession(label: self.settings.sportsMode ? "tennis-session" : "session")
+                }
                 self.tracker.reset()
                 self.gate.reset()
                 self.armAt = Date().addingTimeInterval(self.settings.armDelaySeconds)
@@ -290,6 +293,7 @@ final class DetectionEngine: NSObject, ObservableObject {
                 self.isArmed = false
                 self.status = "Idle"
                 self.overlays = []
+                self.clips.stopSession()
                 AlertManager.shared.stopSiren()
             }
         }
@@ -803,6 +807,9 @@ final class DetectionEngine: NSObject, ObservableObject {
             if let sampleBuffer { clips.ingest(sampleBuffer) }
             else { clips.ingest(external: pixelBuffer, at: timestamp.seconds) }
         }
+        if isRunning, settings.recordFullSession, !willRedact {
+            clips.ingestSession(pixelBuffer: pixelBuffer, at: timestamp.seconds)
+        }
 
         let bufferW = CVPixelBufferGetWidth(pixelBuffer)
         let bufferH = CVPixelBufferGetHeight(pixelBuffer)
@@ -836,6 +843,9 @@ final class DetectionEngine: NSObject, ObservableObject {
         if let composite {
             if isRunning, settings.recordClips, settings.blurRecordings {
                 clips.ingest(redacted: composite, at: timestamp.seconds)
+            }
+            if isRunning, settings.recordFullSession, settings.blurRecordings {
+                clips.ingestSession(cgImage: composite, at: timestamp.seconds)
             }
             PeerMesh.shared.offer(redacted: composite, status: liveStatusLine(), armed: isArmed)
         } else {
