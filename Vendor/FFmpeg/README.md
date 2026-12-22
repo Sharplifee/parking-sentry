@@ -7,8 +7,8 @@ to the iPhone/iPad (ios-arm64) slice only:
 - Libavcodec — decoders; H.264/H.265 go through Apple's VideoToolbox hardware decoder
 - Libavutil, Libswresample, libzvbi — runtime dependencies of the two above
 
-Each framework's Info.plist was edited: CFBundleIdentifier set to
-com.connor.parkingsentry.ffmpeg.<name> and MinimumOSVersion to 17.0, so App Store
+Each framework's Info.plist keeps its original CFBundleIdentifier (it must match the identifier in the framework's code signature, or App Store Connect rejects the upload with error 90334). Only
+MinimumOSVersion was changed, to 17.0, so App Store
 Connect validation accepts them. Xcode re-signs them on embed.
 
 Used only by Sources/MotionSentry/StreamFeed.swift.

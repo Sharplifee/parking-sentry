@@ -7,7 +7,7 @@
 	<key>CFBundleExecutable</key>
 	<string>Libavformat</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.connor.parkingsentry.ffmpeg.libavformat</string>
+	<string>Libavformat</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
