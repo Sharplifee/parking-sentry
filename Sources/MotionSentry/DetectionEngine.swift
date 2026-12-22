@@ -683,7 +683,7 @@ final class DetectionEngine: NSObject, ObservableObject {
     func useExternalFeed(url: URL) {
         guard let feed = FeedDirectory.feed(for: url) else {
             DispatchQueue.main.async {
-                self.feedProblem = "MotionSentry can open http:// and https:// addresses. " + FeedDirectory.note
+                self.feedProblem = "That kind of address is not supported. " + FeedDirectory.note
             }
             return
         }

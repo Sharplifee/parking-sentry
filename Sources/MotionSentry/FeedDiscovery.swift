@@ -46,8 +46,11 @@ final class FeedDiscovery: ObservableObject {
         /// Filled in once a path has been proved to return video.
         var workingURL: URL?
         var note: String?
+        /// An RTSP camera that answered but wants its username and password.
+        var needsPassword = false
 
         var subtitle: String {
+            if let workingURL, needsPassword { return "Needs its username and password — tap to add them" }
             if let workingURL { return workingURL.absoluteString }
             if let note { return note }
             // A raw address — a link-local IPv6 above all — is noise to read and
@@ -195,6 +198,22 @@ final class FeedDiscovery: ObservableObject {
     /// answer 200 with an HTML login page at every path, and treating that as a
     /// working stream is how the operator ends up staring at a black rectangle.
     private func probePaths(key: String, host: String, port: UInt16) async {
+        // An RTSP camera serves no HTTP video at its RTSP port; ask it in RTSP.
+        if found.first(where: { $0.id == key })?.serviceType == "_rtsp._tcp" {
+            if let hit = await RTSPProbe.find(host: host, port: port) {
+                if let index = found.firstIndex(where: { $0.id == key }) {
+                    found[index].workingURL = hit.url
+                    found[index].needsPassword = hit.needsPassword
+                    found[index].note = nil
+                }
+                probing.remove(key)
+                EventLog.action("discovery.rtsp.hit", ["path": hit.url.path, "password": hit.needsPassword])
+            } else {
+                finishProbe(key: key, note: "An RTSP camera, but none of the usual stream paths answered. Type its address below.")
+                EventLog.action("discovery.rtsp.miss", [:])
+            }
+            return
+        }
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 4
         let session = URLSession(configuration: config)

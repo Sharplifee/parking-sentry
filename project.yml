@@ -27,6 +27,20 @@ targets:
       # anything other than a bundled resource.
       - path: Sources/MotionSentry/Resources/clip_merges.txt
         buildPhase: resources
+    # FFmpeg (LGPL, dynamic) — reads RTSP security cameras, RTMP and GoPro
+    # streams, which AVFoundation cannot. iPhone/iPad slice only; see
+    # Vendor/FFmpeg/README.md.
+    dependencies:
+      - framework: Vendor/FFmpeg/Libavformat.xcframework
+        embed: true
+      - framework: Vendor/FFmpeg/Libavcodec.xcframework
+        embed: true
+      - framework: Vendor/FFmpeg/Libavutil.xcframework
+        embed: true
+      - framework: Vendor/FFmpeg/Libswresample.xcframework
+        embed: true
+      - framework: Vendor/FFmpeg/libzvbi.xcframework
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.connor.parkingsentry

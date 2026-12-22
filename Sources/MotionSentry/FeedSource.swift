@@ -14,8 +14,7 @@
 //   • HLSFeed            — HLS and progressive MP4 over HTTP, via AVPlayer.
 //   • ExternalFeed        — the protocol the engine consumes.
 //
-// What is deliberately not here: RTSP. AVFoundation ships no RTSP client, so it
-// would need a bundled decoder; see FeedDirectory.note.
+// RTSP, RTMP, UDP and GoPro streams are read through FFmpeg in StreamFeed.swift.
 
 import Foundation
 import AVFoundation
@@ -367,7 +366,7 @@ final class HLSFeed: NSObject, ExternalFeed {
             if item.status == .failed {
                 let text = item.error?.localizedDescription
                     ?? "that stream could not be played"
-                self.report("This device could not play that stream: \(text). MotionSentry plays HLS and MP4 over HTTP; RTSP is not supported.")
+                self.report("This device could not play that stream: \(text).")
             }
         }
         player.replaceCurrentItem(with: item)
@@ -419,26 +418,34 @@ final class HLSFeed: NSObject, ExternalFeed {
 // MARK: - Choosing a reader for an address
 
 enum FeedDirectory {
+    /// Address schemes read through FFmpeg (StreamFeed.swift).
+    static let streamSchemes: Set<String> = ["rtsp", "rtsps", "rtmp", "rtmps", "udp", "rtp"]
+
     /// Picks the reader from the address, because the operator should not have to
     /// know what a container format is.
     static func feed(for url: URL) -> ExternalFeed? {
         let path = url.path.lowercased()
         let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == "gopro" { return GoProFeed() }
+        if streamSchemes.contains(scheme) { return StreamFeed(url: url) }
         guard scheme == "http" || scheme == "https" else { return nil }
         if path.hasSuffix(".m3u8") || path.hasSuffix(".mp4") || path.hasSuffix(".mov") {
             return HLSFeed(url: url)
+        }
+        if path.hasSuffix(".ts") || path.hasSuffix(".flv") {
+            return StreamFeed(url: url)
         }
         return MJPEGFeed(url: url)
     }
 
     static func isSupported(_ url: URL) -> Bool {
         let scheme = url.scheme?.lowercased() ?? ""
-        return scheme == "http" || scheme == "https"
+        return scheme == "http" || scheme == "https" || scheme == "gopro"
+            || streamSchemes.contains(scheme)
     }
 
-    /// Shown next to the address field, so the limit is stated where it is hit
-    /// rather than discovered.
-    static let note = "Works with MJPEG, HLS and MP4 over HTTP — what Wi-Fi cameras, baby monitors and Pi or ESP32 cameras serve. RTSP addresses (rtsp://) will not play: iOS has no RTSP support built in. Most RTSP cameras also offer an HTTP or MJPEG path."
+    /// Shown next to the address field, so what works is stated where it is typed.
+    static let note = "Works with security cameras (rtsp://user:password@camera:554/path), RTMP, MJPEG, HLS and MP4 — what Wi-Fi cameras, NVRs, baby monitors and Pi or ESP32 cameras serve. For a GoPro, use the GoPro row above."
 
     /// Paths worth trying on a camera found by name, so discovery can offer a
     /// working address rather than just a hostname. Ordered by how common they

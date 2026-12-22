@@ -29,6 +29,7 @@ struct FeedPickerView: View {
             Form {
                 thisDevice
                 if !usbCameras.isEmpty { plugged }
+                gopro
                 network
                 byAddress
                 paired
@@ -83,6 +84,28 @@ struct FeedPickerView: View {
         }
     }
 
+    // MARK: GoPro
+
+    private var gopro: some View {
+        Section {
+            row(title: "GoPro",
+                subtitle: engine.feedDescription == "GoPro"
+                    ? "Live view in use"
+                    : "Join the GoPro's Wi-Fi in Settings first, then tap here",
+                icon: "camera.aperture",
+                selected: engine.feedDescription == "GoPro") {
+                if let url = URL(string: "gopro://preview") {
+                    engine.useExternalFeed(url: url)
+                }
+                dismiss()
+            }
+        } header: {
+            Text("GoPro")
+        } footer: {
+            Text("Turn on the camera's wireless connection, join its Wi-Fi network from Settings → Wi-Fi on this device, then tap GoPro. Its live view runs every layer like any other camera. While this device is on the GoPro's Wi-Fi it has no internet over Wi-Fi.")
+        }
+    }
+
     // MARK: Network
 
     private var network: some View {
@@ -108,6 +131,13 @@ struct FeedPickerView: View {
                         && engine.feedDescription == camera.workingURL?.host,
                     busy: discovery.probing.contains(camera.id)) {
                     guard let url = camera.workingURL else { return }
+                    if camera.needsPassword {
+                        // Prefill the address so only the login has to be typed.
+                        let path = url.path.isEmpty ? "/" : url.path
+                        let query = url.query.map { "?" + $0 } ?? ""
+                        typed = "rtsp://user:password@\(url.host ?? ""):\(url.port ?? 554)\(path)\(query)"
+                        return
+                    }
                     engine.useExternalFeed(url: url)
                     dismiss()
                 }
@@ -124,7 +154,7 @@ struct FeedPickerView: View {
 
     private var byAddress: some View {
         Section {
-            TextField("http://192.168.1.50/video", text: $typed)
+            TextField("rtsp://user:password@192.168.1.50:554/stream1", text: $typed)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
