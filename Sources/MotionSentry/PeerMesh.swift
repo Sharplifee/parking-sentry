@@ -54,6 +54,103 @@ final class PeerMesh: NSObject, ObservableObject {
     /// Stop putting this device's own camera on the wire without stopping detection.
     @Published var sharesCamera = true
 
+    // MARK: Layers on other devices
+    //
+    // Each device runs its own layers on its own camera and keeps its own
+    // recordings; the controller only chooses which layers each one runs. A
+    // device reports what it is running whenever that changes, so the
+    // controller's switches always show the device's real state, not a guess.
+
+    /// What each connected device reports it is running.
+    @Published private(set) var peerLayers: [MCPeerID: Set<String>] = [:]
+    /// The layers each connected device is able to run (models, hardware).
+    @Published private(set) var peerUsable: [MCPeerID: Set<String>] = [:]
+    /// What this device last asked a peer to run, until the peer confirms it.
+    @Published private(set) var pendingLayers: [MCPeerID: Set<String>] = [:]
+    private var layerWatch: AnyCancellable?
+
+    /// Asks a connected device to run exactly this set of layers.
+    func setLayers(_ ids: Set<String>, on peer: MCPeerID) {
+        pendingLayers[peer] = ids
+        // A report that never matches (a layer that failed to start there) must
+        // not leave the switches showing a wish forever.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, self.pendingLayers[peer] == ids else { return }
+            self.pendingLayers[peer] = nil
+        }
+        send(command: "layersSet:" + ids.sorted().joined(separator: ","), to: peer)
+        EventLog.action("mesh.layers.sent", ["peer": peer.displayName, "count": ids.count])
+    }
+
+    /// Asks a device to report what it is running.
+    func askLayers(of peer: MCPeerID) {
+        send(command: "layersAsk", to: peer)
+    }
+
+    /// The set the controller should show for a peer: what was just asked for if
+    /// the peer has not confirmed yet, otherwise what it reported.
+    func shownLayers(for peer: MCPeerID) -> Set<String> {
+        pendingLayers[peer] ?? peerLayers[peer] ?? []
+    }
+
+    /// This device's own report: active layers, then every layer it can run.
+    private func layerReport() -> String {
+        let registry = LayerRegistry.shared
+        let active = registry.activeIDs.sorted().joined(separator: ",")
+        let usable = registry.all.filter { $0.availability.isUsable }
+            .map(\.id).sorted().joined(separator: ",")
+        return "layersNow:" + active + "|" + usable
+    }
+
+    private func reportLayers(to targets: [MCPeerID]) {
+        guard !targets.isEmpty else { return }
+        var d = Data([Packet.command.rawValue])
+        d.append(Data(layerReport().utf8))
+        try? session.send(d, toPeers: targets, with: .reliable)
+    }
+
+    /// Runs exactly the given layers on this device, the same way a preset does:
+    /// everything else off first, so the frame budget never holds both sets.
+    static func applyLayers(_ wanted: Set<String>) {
+        let registry = LayerRegistry.shared
+        for id in registry.activeIDs where !wanted.contains(id) {
+            registry.setActive(id, false)
+        }
+        for id in wanted.sorted() {
+            guard let layer = registry.layer(id), layer.availability.isUsable else { continue }
+            if !registry.isActive(id) { registry.setActive(id, true) }
+        }
+    }
+
+    /// Keeps every connected device told what this one is running.
+    private func watchOwnLayers() {
+        guard layerWatch == nil else { return }
+        layerWatch = LayerRegistry.shared.$activeIDs
+            .removeDuplicates()
+            .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.reportLayers(to: self.session.connectedPeers)
+            }
+    }
+
+    private func absorbLayerReport(_ body: String, from peer: MCPeerID) {
+        let halves = body.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+        let active = Set(halves.first.map { $0.split(separator: ",").map(String.init) } ?? [])
+        peerLayers[peer] = active
+        if halves.count > 1 {
+            peerUsable[peer] = Set(halves[1].split(separator: ",").map(String.init))
+        }
+        if let asked = pendingLayers[peer] {
+            // Confirmed when the device runs what was asked, minus anything it
+            // cannot run there; either way its own report is now the truth.
+            let usable = peerUsable[peer] ?? asked
+            if asked.intersection(usable) == active || asked == active {
+                pendingLayers[peer] = nil
+            }
+        }
+    }
+
     /// Rebuild identity and reconnect under a new name. MCPeerID is immutable
     /// and baked into the session, so a rename has to tear the whole link down
     /// and stand it back up — otherwise the old name stays on the network until
@@ -136,6 +233,7 @@ final class PeerMesh: NSObject, ObservableObject {
 
         running = true
         startRetryLoop()
+        watchOwnLayers()
     }
 
     /// Tear everything down and build it again. Needed because a browser that
@@ -389,7 +487,15 @@ extension PeerMesh: MCSessionDelegate {
     nonisolated func session(_ s: MCSession, peer peerID: MCPeerID, didChange state: MCSessionState) {
         Task { @MainActor in
             self.peers = s.connectedPeers
+            if state == .connected {
+                // Tell the new device what this one runs, and ask what it runs.
+                self.reportLayers(to: [peerID])
+                self.askLayers(of: peerID)
+            }
             if state != .connected {
+                self.peerLayers[peerID] = nil
+                self.peerUsable[peerID] = nil
+                self.pendingLayers[peerID] = nil
                 self.frames[peerID] = nil
                 self.lastFrameAt[peerID] = nil
                 self.statusLines[peerID] = nil
@@ -453,7 +559,21 @@ extension PeerMesh: MCSessionDelegate {
                     self.sharesCamera = true
                 case "shareOff":
                     self.sharesCamera = false
-                default: break
+                case "layersAsk":
+                    self.reportLayers(to: [peerID])
+                default:
+                    if cmd.hasPrefix("layersSet:") {
+                        let list = cmd.dropFirst("layersSet:".count)
+                        let wanted = Set(list.split(separator: ",").map(String.init))
+                        PeerMesh.applyLayers(wanted)
+                        EventLog.action("mesh.layers.applied", ["from": peerID.displayName,
+                                                                "count": wanted.count])
+                        // Report straight away rather than waiting for the debounce,
+                        // so the controller's switches settle quickly.
+                        self.reportLayers(to: [peerID])
+                    } else if cmd.hasPrefix("layersNow:") {
+                        self.absorbLayerReport(String(cmd.dropFirst("layersNow:".count)), from: peerID)
+                    }
                 }
             }
         }

@@ -12,6 +12,8 @@ struct VideoWallView: View {
     @State private var focused: MCPeerID?
     @State private var commandsFor: MCPeerID?
     @State private var priorBrightness: CGFloat = UIScreen.main.brightness
+    @State private var showDevices = false
+    @State private var devicesStart: MCPeerID?
 
     var body: some View {
         ZStack {
@@ -31,6 +33,11 @@ struct VideoWallView: View {
         .onDisappear { mesh.setWatching(false); restoreBrightnessIfNeeded() }
         .overlay(alignment: .topTrailing) { if !stealth { closeButton } }
         .overlay(alignment: .bottom) { if !stealth { bottomBar } }
+        .sheet(isPresented: $showDevices) {
+            if let engine = DetectionEngine.shared {
+                DevicesView(startAt: devicesStart).environmentObject(engine)
+            }
+        }
         .statusBarHidden(stealth)
         .persistentSystemOverlays(stealth ? .hidden : .automatic)
     }
@@ -128,6 +135,12 @@ struct VideoWallView: View {
                     .sentryGlass(Circle(), interactive: true)
                     .contentShape(Circle())
             }
+            Button { devicesStart = p; showDevices = true } label: {
+                Image(systemName: "square.stack.3d.up")
+                    .frame(width: Style.touch, height: Style.touch)
+                    .sentryGlass(Circle(), interactive: true)
+                    .contentShape(Circle())
+            }
             Button { mesh.send(command: "flip", to: p) } label: {
                 Image(systemName: "arrow.triangle.2.circlepath.camera")
                     .frame(width: Style.touch, height: Style.touch)
@@ -194,6 +207,14 @@ struct VideoWallView: View {
                 }
             }
             Spacer()
+            Button { devicesStart = nil; showDevices = true } label: {
+                Label("Devices", systemImage: "square.stack.3d.up")
+                    .padding(.horizontal, 16)
+                    .frame(height: Style.touch)
+                    .sentryGlass(Capsule(), interactive: true)
+                    .contentShape(Capsule())
+            }
+            .foregroundStyle(.white)
             Button { enterStealth() } label: {
                 Label("Stealth", systemImage: "moon.fill")
                     .padding(.horizontal, 16)
