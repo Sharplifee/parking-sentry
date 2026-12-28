@@ -119,6 +119,17 @@ final class Settings: ObservableObject {
         }
     }
 
+    /// Windows the operator marked for the Window watch layer to look through,
+    /// on top of the ones it finds on its own.
+    @Published var windowRegions: [CGRect] {
+        didSet {
+            if let data = try? JSONEncoder().encode(windowRegions) {
+                d.set(data, forKey: "windowRegions")
+            }
+            refreshLive()
+        }
+    }
+
     // MARK: Through-glass occupancy
     /// Look inside a heavily tinted vehicle instead of watching the scene.
     /// Replaces the person/vehicle pipeline while it is on: the camera locks a
@@ -172,6 +183,7 @@ final class Settings: ObservableObject {
         var privacyBlurTarget = "faces"
         var webhookURL = ""
         var redactionRegions: [CGRect] = []
+        var windowRegions: [CGRect] = []
         var alertCategories: Set<SubjectCategory> = []
         var glassRegion = CGRect(x: 0.22, y: 0.30, width: 0.56, height: 0.40)
     }
@@ -195,6 +207,7 @@ final class Settings: ObservableObject {
                         privacyBlurTarget: privacyBlurTarget,
                         webhookURL: webhookURL,
                         redactionRegions: redactionRegions,
+                        windowRegions: windowRegions,
                         alertCategories: alertCategories,
                         glassRegion: glassRegion)
         liveLock.lock(); liveStore = next; liveLock.unlock()
@@ -241,6 +254,8 @@ final class Settings: ObservableObject {
         privacyBlurTarget    = str("privacyBlurTarget", "faces")
         blurRecordings       = bool("blurRecordings", true)
         redactionRegions     = (d.data(forKey: "redactionRegions")
+            .flatMap { try? JSONDecoder().decode([CGRect].self, from: $0) }) ?? []
+        windowRegions        = (d.data(forKey: "windowRegions")
             .flatMap { try? JSONDecoder().decode([CGRect].self, from: $0) }) ?? []
         glassMode            = bool("glassMode", false)
         glassGain            = dbl("glassGain", 28)

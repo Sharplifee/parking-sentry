@@ -94,6 +94,14 @@ struct SettingsView: View {
                     Text("The key is kept in the keychain, not in preferences, and nothing is sent anywhere until you switch on Scene description or Find anything. Those two are the only layers that leave the device; every other layer runs on this phone.")
                         .font(.caption).foregroundStyle(.secondary)
 
+                    if !settings.windowRegions.isEmpty {
+                        Button(role: .destructive) {
+                            settings.windowRegions.removeAll()
+                        } label: {
+                            Text("Clear \(settings.windowRegions.count) marked window(s)")
+                        }
+                        .font(.caption)
+                    }
                     if !settings.redactionRegions.isEmpty {
                         Button(role: .destructive) {
                             settings.redactionRegions.removeAll()

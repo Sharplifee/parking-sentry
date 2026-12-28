@@ -50,6 +50,12 @@ final class ThroughGlassAnalyzer {
     private let gw = 48
     private let gh = 32
 
+    /// Smallest wobble, in luma steps, treated as noise. Window watch lowers it:
+    /// behind dark tint the whole signal can be a step or two.
+    var noiseFloor: Double = 0.8
+    /// Sample every Nth pixel each way. 1 for a window, more for a whole frame.
+    var sampleStep = 1
+
     /// Rolling per-cell baseline of what this window looks like when still.
     private var baseline: [Double] = []
     private var variance: [Double] = []
@@ -81,6 +87,51 @@ final class ThroughGlassAnalyzer {
         /// what the stretch is working with; near zero means the exposure lock
         /// has not opened up the glass at all.
         let contrast: Double
+    }
+
+    struct Cluster {
+        /// Cells in the biggest touching group of moving cells.
+        let size: Int
+        /// Their centres, normalized frame coordinates, origin bottom-left.
+        let points: [CGPoint]
+        /// Moving cells anywhere in the region, as a share of all of its cells.
+        let fraction: Double
+    }
+
+    /// The biggest touching group of cells moving right now. Sensor noise lights
+    /// up scattered single cells; something actually moving lights up neighbours.
+    /// `ignoring` drops cells at points the caller knows are something else.
+    func movingCluster(threshold: Double, ignoring: (CGPoint) -> Bool = { _ in false }) -> Cluster {
+        guard lastZ.count == gw * gh else { return Cluster(size: 0, points: [], fraction: 0) }
+        func centre(_ i: Int) -> CGPoint {
+            // Row 0 of the grid is the top of the region.
+            CGPoint(x: region.minX + (CGFloat(i % gw) + 0.5) / CGFloat(gw) * region.width,
+                    y: region.maxY - (CGFloat(i / gw) + 0.5) / CGFloat(gh) * region.height)
+        }
+        var lit = [Bool](repeating: false, count: gw * gh)
+        var moving = 0
+        for i in 0..<(gw * gh) where abs(lastZ[i]) >= threshold && !ignoring(centre(i)) {
+            lit[i] = true
+            moving += 1
+        }
+        var best: [Int] = []
+        for start in 0..<(gw * gh) where lit[start] {
+            lit[start] = false
+            var group = [start], next = 0
+            while next < group.count {
+                let i = group[next]; next += 1
+                let x = i % gw, y = i / gw
+                for ny in max(0, y - 1)...min(gh - 1, y + 1) {
+                    for nx in max(0, x - 1)...min(gw - 1, x + 1) where lit[ny * gw + nx] {
+                        lit[ny * gw + nx] = false
+                        group.append(ny * gw + nx)
+                    }
+                }
+            }
+            if group.count > best.count { best = group }
+        }
+        return Cluster(size: best.count, points: best.map(centre),
+                       fraction: Double(moving) / Double(gw * gh))
     }
 
     func reset() {
@@ -132,8 +183,8 @@ final class ThroughGlassAnalyzer {
                 while y < yb {
                     let row = luma + y * bpr
                     var x = xa
-                    while x < xb { sum += Int(row[x]); n += 1; x += 1 }
-                    y += 1
+                    while x < xb { sum += Int(row[x]); n += 1; x += sampleStep }
+                    y += sampleStep
                 }
                 let v = n > 0 ? Double(sum) / Double(n) : 0
                 cur[gy * gw + gx] = v
@@ -169,7 +220,7 @@ final class ThroughGlassAnalyzer {
         var signedSum = 0.0
         for i in 0..<(gw * gh) {
             let d = cur[i] - baseline[i]
-            let sd = max(0.8, variance[i].squareRoot())
+            let sd = max(noiseFloor, variance[i].squareRoot())
             let z = d / sd
             lastZ[i] = z
             energy += min(abs(z), 12)

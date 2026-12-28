@@ -6,6 +6,8 @@ import SwiftUI
 /// different destination, and because only one can sensibly be active at a time.
 enum DrawMode: String, Identifiable {
     case zone, line, redaction
+    /// A window for Window watch to look through.
+    case window
     /// Marking the four corners of a tennis court. Taps rather than a drag, so
     /// it takes over the overlay entirely instead of sharing the gesture.
     case court
@@ -16,6 +18,7 @@ enum DrawMode: String, Identifiable {
         case .zone:      return "Drag a box over the area to watch"
         case .line:      return "Drag across the line people will cross"
         case .redaction: return "Drag a box over anything that must never be recorded"
+        case .window:    return "Drag a box over a window to look through"
         case .court:     return "Tap the four corners of the court"
         }
     }
@@ -25,6 +28,7 @@ enum DrawMode: String, Identifiable {
         case .zone:      return .cyan
         case .line:      return .yellow
         case .redaction: return .red
+        case .window:    return .mint
         case .court:     return .green
         }
     }
@@ -57,6 +61,12 @@ struct LayerDrawOverlay: View {
                 ForEach(geometry.zones) { zone in
                     let r = screenRect(zone.rect, geo.size)
                     Rectangle().strokeBorder(.cyan.opacity(0.6), lineWidth: 1.5)
+                        .frame(width: r.width, height: r.height)
+                        .offset(x: r.minX, y: r.minY)
+                }
+                ForEach(settings.windowRegions.indices, id: \.self) { i in
+                    let r = screenRect(settings.windowRegions[i], geo.size)
+                    Rectangle().strokeBorder(.mint.opacity(0.7), lineWidth: 1.5)
                         .frame(width: r.width, height: r.height)
                         .offset(x: r.minX, y: r.minY)
                 }
@@ -149,6 +159,14 @@ struct LayerDrawOverlay: View {
             guard rect.width > 0.02, rect.height > 0.02 else { return }
             settings.redactionRegions.append(rect)
             EventLog.action("layer.redaction.add", ["count": settings.redactionRegions.count])
+        case .window:
+            let rect = rectBetween(na, nb)
+            guard rect.width > 0.03, rect.height > 0.03 else { return }
+            settings.windowRegions.append(rect)
+            if !LayerRegistry.shared.isActive("window.watch") {
+                LayerRegistry.shared.setActive("window.watch", true)
+            }
+            EventLog.action("layer.window.add", ["count": settings.windowRegions.count])
         case .court, .none:
             // Taps, handled by its own overlay.
             break

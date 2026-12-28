@@ -27,6 +27,7 @@ struct LayerPreset: Identifiable {
         layers.compactMap { ModelStore.manifest[$0]?.id }
             + (layers.contains("clip.find") || layers.contains("action")
                || layers.contains("fusion.retrieval") ? ["clip.image", "clip.text"] : [])
+            + (layers.contains("window.watch") ? ["segmentation.semantic"] : [])
     }
 
     static let all: [LayerPreset] = [
@@ -52,7 +53,7 @@ struct LayerPreset: Identifiable {
             detail: "What arrived, where it went, how long it stayed.",
             icon: "car.2",
             layers: ["objects", "tracking", "zones", "lines", "behaviour", "trend",
-                     "sound.events"]),
+                     "sound.events", "window.watch"]),
 
         LayerPreset(
             id: "door",
@@ -66,7 +67,8 @@ struct LayerPreset: Identifiable {
             name: "Night watch",
             detail: "Movement and sound only. Cheapest set that still catches things.",
             icon: "moon.stars",
-            layers: ["objects", "tracking", "anomaly", "sound.events", "audio.vad"]),
+            layers: ["objects", "tracking", "anomaly", "sound.events", "audio.vad",
+                     "window.watch"]),
 
         LayerPreset(
             id: "read",

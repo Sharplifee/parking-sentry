@@ -22,6 +22,7 @@ enum LayerCatalog {
             SceneClassifyLayer(),
             ColourAttributeLayer(),
             VehicleLayer(),
+            WindowWatchLayer(),
             SceneTextLayer(),
             PlateLayer(),
             BarcodeLayer(),
@@ -118,6 +119,13 @@ enum LayerCatalog {
         // Anything downloaded on a previous run is loaded now, so a layer the
         // operator already paid the download for is warm at launch.
         for id in ModelStore.manifest.keys { ModelStore.shared.loadIfPresent(id) }
+        // Window watch is meant to work whenever a window is in view, without
+        // being hunted down first. Switched on once; turning it off sticks.
+        let introduced = "windowWatch.introduced"
+        if !UserDefaults.standard.bool(forKey: introduced), !Settings.shared.sportsMode {
+            UserDefaults.standard.set(true, forKey: introduced)
+            LayerRegistry.shared.setActive("window.watch", true)
+        }
         LayerGeometry.shared.refreshCaches()
         EventLog.action("layers.registered", [
             "total": layers.count,
