@@ -215,6 +215,10 @@ struct LayerPanelView: View {
 
     private var courtSection: some View {
         Section {
+            Picker("Racket hand", selection: $settings.racketLeftHand) {
+                Text("Right").tag(false)
+                Text("Left").tag(true)
+            }
             if let marking = court.marking {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
@@ -236,7 +240,7 @@ struct LayerPanelView: View {
                 Button("Mark the court") { router.openCourtMarking = true; dismiss() }
             }
         } header: {
-            Text("The court")
+            Text("The player and court")
         }
     }
 

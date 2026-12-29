@@ -186,7 +186,6 @@ final class StrokeFormLayer: VideoAILayer {
     let preferredInterval = 2
     let warmAtLaunch = false
 
-    private let request = VNDetectHumanBodyPoseRequest()
     private var deepestKnee = 180.0
     private var mostSeparation = 0.0
     private var highestContact = -5.0
@@ -196,13 +195,11 @@ final class StrokeFormLayer: VideoAILayer {
     }
 
     func process(_ ctx: FrameContext) throws -> LayerOutput? {
-        try ctx.handler.perform([request])
-        guard let people = request.results, let person = people.first else { return nil }
-
-        func point(_ j: VNHumanBodyPoseObservation.JointName) -> CGPoint? {
-            guard let p = try? person.recognizedPoint(j), p.confidence > 0.3 else { return nil }
-            return p.location
-        }
+        // The biggest player in the picture. Points come back with x and y in the
+        // same units: measured on raw normalized points, a widescreen picture
+        // squashes sideways distances and every angle comes out wrong.
+        guard let person = try TennisPlayers.shared.players(in: ctx).first else { return nil }
+        func point(_ j: VNHumanBodyPoseObservation.JointName) -> CGPoint? { person.square(j) }
 
         var readings: [String] = []
         var out = LayerOutput()

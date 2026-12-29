@@ -107,6 +107,8 @@ enum LayerCatalog {
         // Sports science. Registered with everything else, but kept in its own
         // group so the layer list never shows these alongside the sentry layers.
         layers += [
+            PlayerSkeletonLayer(),
+            StrokeNameLayer(),
             CourtMovementLayer(),
             StrokeFormLayer(),
             BallSpeedLayer()

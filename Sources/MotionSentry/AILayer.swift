@@ -181,8 +181,19 @@ final class SharedFrameVision {
     private let handler: VNImageRequestHandler
     private var rects: [VNFaceObservation]?
     private var landmarks: [VNFaceObservation]?
+    private var bodies: [VNHumanBodyPoseObservation]?
 
     init(handler: VNImageRequestHandler) { self.handler = handler }
+
+    /// Everyone's joints, for the tennis layers.
+    func bodyPoses() throws -> [VNHumanBodyPoseObservation] {
+        if let bodies { return bodies }
+        let request = VNDetectHumanBodyPoseRequest()
+        try handler.perform([request])
+        let found = request.results ?? []
+        bodies = found
+        return found
+    }
 
     /// Face bounding boxes. Cheap request unless landmarks have already run.
     func faceRects() throws -> [VNFaceObservation] {

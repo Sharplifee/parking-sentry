@@ -34,17 +34,18 @@ struct LayerPreset: Identifiable {
         LayerPreset(
             id: "tennis",
             name: "Tennis session",
-            detail: "Player speed and distance, stroke form, and ball speed.",
+            detail: "Skeleton, every stroke named and counted, player speed, form, and ball speed.",
             icon: "figure.tennis",
-            layers: ["tennis.movement", "tennis.form", "tennis.ball"],
+            layers: ["tennis.skeleton", "tennis.strokes", "tennis.movement",
+                     "tennis.form", "tennis.ball"],
             sports: true),
 
         LayerPreset(
             id: "tennis.form",
             name: "Form only",
-            detail: "Body position and nothing else. Works without marking the court.",
+            detail: "Skeleton, stroke names and body position. Works without marking the court.",
             icon: "figure.cooldown",
-            layers: ["tennis.form"],
+            layers: ["tennis.skeleton", "tennis.strokes", "tennis.form"],
             sports: true),
 
         LayerPreset(

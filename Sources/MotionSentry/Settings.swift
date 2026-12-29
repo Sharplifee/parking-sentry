@@ -65,6 +65,11 @@ final class Settings: ObservableObject {
     /// that mattered among fifty-nine that did not.
     @Published var sportsMode: Bool { didSet { d.set(sportsMode, forKey: "sportsMode") } }
 
+    /// Which hand the player holds the racket in, for naming strokes.
+    @Published var racketLeftHand: Bool {
+        didSet { d.set(racketLeftHand, forKey: "racketLeftHand"); refreshLive() }
+    }
+
     // MARK: Recording
     /// Save a clip on every confirmed detection.
     @Published var recordClips: Bool { didSet { d.set(recordClips, forKey: "recordClips") } }
@@ -184,6 +189,7 @@ final class Settings: ObservableObject {
         var webhookURL = ""
         var redactionRegions: [CGRect] = []
         var windowRegions: [CGRect] = []
+        var racketLeftHand = false
         var alertCategories: Set<SubjectCategory> = []
         var glassRegion = CGRect(x: 0.22, y: 0.30, width: 0.56, height: 0.40)
     }
@@ -208,6 +214,7 @@ final class Settings: ObservableObject {
                         webhookURL: webhookURL,
                         redactionRegions: redactionRegions,
                         windowRegions: windowRegions,
+                        racketLeftHand: racketLeftHand,
                         alertCategories: alertCategories,
                         glassRegion: glassRegion)
         liveLock.lock(); liveStore = next; liveLock.unlock()
@@ -239,6 +246,7 @@ final class Settings: ObservableObject {
         armDelaySeconds      = dbl("armDelaySeconds", 5.0)
         useMetric            = bool("useMetric", false)
         sportsMode           = bool("sportsMode", false)
+        racketLeftHand       = bool("racketLeftHand", false)
         recordClips          = bool("recordClips", true)
         clipPreRoll          = dbl("clipPreRoll", 6.0)
         clipPostRoll         = dbl("clipPostRoll", 8.0)
