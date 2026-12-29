@@ -1,25 +1,15 @@
 import Foundation
 
 /// The strokes the reader can name.
-enum TennisStroke: String, CaseIterable {
+enum SportStroke: String, CaseIterable {
     case forehandGroundstroke = "Forehand groundstroke"
     case backhandGroundstroke = "Backhand groundstroke"
     case forehandVolley = "Forehand volley"
     case backhandVolley = "Backhand volley"
     case overhead = "Overhead"
 
-    var short: String {
-        switch self {
-        case .forehandGroundstroke: return "FH ground"
-        case .backhandGroundstroke: return "BH ground"
-        case .forehandVolley:       return "FH volley"
-        case .backhandVolley:       return "BH volley"
-        case .overhead:             return "overhead"
-        }
-    }
-
     /// The same side of the body, as a groundstroke or a volley.
-    func at(net: Bool) -> TennisStroke {
+    func at(net: Bool) -> SportStroke {
         switch self {
         case .forehandGroundstroke, .forehandVolley: return net ? .forehandVolley : .forehandGroundstroke
         case .backhandGroundstroke, .backhandVolley: return net ? .backhandVolley : .backhandGroundstroke
@@ -28,11 +18,11 @@ enum TennisStroke: String, CaseIterable {
     }
 }
 
-/// Names a stroke from where the racket hand goes.
+/// Names a stroke from where the hitting hand goes.
 ///
 /// Two numbers in, both measured in the player's own torso lengths so distance
-/// from the camera doesn't matter: how far the racket hand is out toward the
-/// player's racket side (negative once it crosses the body), and how high it is
+/// from the camera doesn't matter: how far the hitting hand is out toward the
+/// player's hitting side (negative once it crosses the body), and how high it is
 /// above the shoulders.
 ///
 ///   Backhand   the hand goes across the body, then out the other way.
@@ -60,7 +50,7 @@ struct StrokeReader {
     private var quietUntil = -Double.infinity
     private var quietLimit = -Double.infinity
 
-    mutating func feed(t: Double, own: Double, height: Double) -> TennisStroke? {
+    mutating func feed(t: Double, own: Double, height: Double) -> SportStroke? {
         if let lastT, t - lastT > 0.4 || t < lastT { self = StrokeReader() }
         lastT = t
         log.removeAll { t - $0.t > 1 }

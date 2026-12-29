@@ -16,8 +16,7 @@ struct LayerPanelView: View {
     @ObservedObject var store = ModelStore.shared
     @EnvironmentObject var engine: DetectionEngine
     @EnvironmentObject var settings: Settings
-    @ObservedObject var court = TennisCourt.shared
-    @ObservedObject var router = AlertRouter.shared
+    @ObservedObject var court = SportCourt.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var search = ""
@@ -30,7 +29,7 @@ struct LayerPanelView: View {
         let term = search.trimmingCharacters(in: .whitespaces).lowercased()
         guard !term.isEmpty else { return [] }
         return registry.all.filter {
-            // Searching in sentry mode must not turn up a tennis layer, or the
+            // Searching in sentry mode must not turn up a sport layer, or the
             // mode switch would be a suggestion rather than a mode.
             $0.group.isSports == settings.sportsMode
                 && ($0.title.lowercased().contains(term)
@@ -56,14 +55,13 @@ struct LayerPanelView: View {
                     }
                 } else {
                     modeSection
-                    if settings.sportsMode { courtSection }
-                    presetSection
+                    if !settings.sportsMode { presetSection }
                     if !activeLayers.isEmpty { onNowSection }
                     ForEach(groupsToShow) { group in
                         groupSection(group)
                     }
                     modelSection
-                    geometrySection
+                    if !settings.sportsMode { geometrySection }
                     if !registry.feed.isEmpty { outputSection }
                     // The search field floats over the bottom of the list, so
                     // without this the last row of the last section can never be
@@ -195,52 +193,31 @@ struct LayerPanelView: View {
                     // it, so the two never run at once.
                     registry.leaveMode(sports: settings.sportsMode)
                     settings.sportsMode = newValue
+                    if newValue { registry.startSport() }
                 })) {
-                Text("Watching a place").tag(false)
-                Text("Measuring a sport").tag(true)
+                Text("Sentry").tag(false)
+                Text("Sport").tag(true)
             }
             .pickerStyle(.segmented)
 
+            if settings.sportsMode {
+                HStack {
+                    Text(court.playing?.title ?? "Looking for the court").font(Style.headline)
+                    Spacer(minLength: 8)
+                    if court.playing != nil {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    } else {
+                        ProgressView()
+                    }
+                }
+            }
             Text(settings.sportsMode
-                 ? "Sports science. The camera measures a player and a ball — speed, distance, body position. The sentry layers are switched off and out of the way."
-                 : "Sentry. The camera watches for people, vehicles and animals and alerts you. The sports layers are switched off and out of the way.")
+                 ? "Point the camera at the court. It works out tennis or pickleball, where the court is and which hand each player uses. Strokes and form work even before the court is found."
+                 : "The camera watches for people, vehicles and animals and alerts you.")
                 .font(Style.caption)
                 .foregroundStyle(.secondary)
         } header: {
             Text("Mode")
-        }
-    }
-
-    // MARK: Court
-
-    private var courtSection: some View {
-        Section {
-            Picker("Racket hand", selection: $settings.racketLeftHand) {
-                Text("Right").tag(false)
-                Text("Left").tag(true)
-            }
-            if let marking = court.marking {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(marking.extent.label).font(Style.headline)
-                        Text(marking.placement.label)
-                            .font(Style.caption).foregroundStyle(.secondary)
-                        Text(String(format: "Measuring the near %.0f ft", court.usableDepthFeet))
-                            .font(Style.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
-                }
-                Button("Mark the court again") { router.openCourtMarking = true; dismiss() }
-                Button("Forget this court", role: .destructive) { court.clear() }
-            } else {
-                Text("Speed and distance need the court marked once, so the app knows how many feet a pixel is worth. Body position works without it.")
-                    .font(Style.caption).foregroundStyle(.secondary)
-                Button("Mark the court") { router.openCourtMarking = true; dismiss() }
-            }
-        } header: {
-            Text("The player and court")
         }
     }
 

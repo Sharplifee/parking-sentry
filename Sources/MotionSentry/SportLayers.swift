@@ -1,13 +1,9 @@
-// TennisLayers.swift — court movement, stroke form and ball speed.
+// SportLayers.swift — court movement, stroke form and ball speed, for whichever
+// sport is on the court in front of the camera.
 //
-// Three layers, and they divide along a line worth knowing about: two of them
-// need the court marked and one does not.
-//
-// Movement and ball speed report distances, so they are useless without a scale
-// and say so rather than quietly reporting pixels dressed up as miles per hour.
-// Stroke form reports angles — how deep the knees are, how far the shoulders
-// have turned ahead of the hips — and an angle is the same angle at any
-// distance, so that one works the moment it is switched on.
+// Movement and ball speed are in feet and miles an hour, so they wait until
+// SportCourt has found the court. Stroke form is angles, which are the same at
+// any distance, so it works straight away.
 
 import Foundation
 import Vision
@@ -16,147 +12,104 @@ import AVFoundation
 
 // MARK: - Court movement
 
-/// Where the player is, how fast, and how far they have run.
-///
-/// Position is taken from the bottom edge of the player's box rather than its
-/// centre, because feet are on the court and a torso is not. That one choice is
-/// what makes this measure the ground plane the court marking describes; using
-/// the centre would put the player a few feet behind themselves and make every
-/// distance wrong by a bit more the further away they stood.
+/// Where each player is, how fast, and how far they have run. In pickleball it
+/// also says who has made it up to the kitchen line.
 final class CourtMovementLayer: VideoAILayer {
-    let id = "tennis.movement"
+    let id = "sport.movement"
     let title = "Court movement"
-    let detail = "How fast the player is moving, how far they have covered, and where they are on the court. Needs the court marked."
+    let detail = "How fast each player is moving and how far they have run. In pickleball it also shows who is up at the kitchen line. Starts once the court is found."
     let group = LayerGroup.sports
     let modality = LayerModality.video
-    var availability: LayerAvailability {
-        TennisCourt.shared.isCalibrated
-            ? .available
-            : .needsSetup("Mark the court first — the draw button, then Tennis court")
-    }
-    let preferredInterval = 1
+    let availability = LayerAvailability.available
     let warmAtLaunch = false
 
-    private struct Step {
-        let court: CGPoint
-        let at: Double
+    private struct Runner {
+        var steps: [(at: Double, spot: CGPoint)] = []
+        /// Last spot counted toward distance, so slow drift still adds up and
+        /// jitter doesn't.
+        var counted: CGPoint?
+        var feet = 0.0
+        var top = 0.0
     }
 
-    private var history: [Int: [Step]] = [:]
-    private var distanceFeet: [Int: Double] = [:]
-    private var topMPH: [Int: Double] = [:]
+    private var runners: [Int: Runner] = [:]
     private var sessionFeet = 0.0
-    private var sessionTopMPH = 0.0
+    private var sessionTop = 0.0
+    private var sport: CourtSport?
 
     func cool() {
-        history.removeAll(); distanceFeet.removeAll(); topMPH.removeAll()
+        runners = [:]
+        sessionFeet = 0
+        sessionTop = 0
+        sport = nil
     }
 
     func process(_ ctx: FrameContext) throws -> LayerOutput? {
-        let court = TennisCourt.shared
-        guard court.isCalibrated else { return nil }
-
-        let now = ctx.timestamp.seconds
-        guard now.isFinite else { return nil }
+        let court = SportCourt.shared
+        let players = try SportPlayers.shared.players(in: ctx)
+        guard let now = court.sport else { return nil }
+        if now != sport { cool(); sport = now }
+        let t = ctx.timestamp.seconds
+        guard t.isFinite else { return nil }
 
         var out = LayerOutput()
-        var liveSpeeds: [Double] = []
-
-        // misses == 0 matters here: a hidden track is carried with a predicted
-        // box so its identity survives, and measuring that prediction as real
-        // movement would invent distance the player never covered.
-        for track in ctx.tracks where track.label.lowercased() == "person"
-            && track.misses == 0 {
-            // Feet, not middle.
-            let feetPoint = CGPoint(x: track.box.midX, y: track.box.minY)
-            guard let here = court.courtPoint(feetPoint) else { continue }
-            guard court.isMeasurable(here) else {
-                // Past the usable depth the projection is diverging, so this is
-                // reported as out of range rather than measured badly.
-                out.shapes.append(.label("too far to measure",
-                                         at: CGPoint(x: track.box.midX, y: track.box.maxY),
-                                         tint: .warn))
+        var fastest: Double?
+        var atKitchen = 0
+        for p in players {
+            guard let spot = court.courtPoint(p.feet), court.isInPlay(spot) else { continue }
+            guard court.isMeasurable(spot) else {
+                out.shapes.append(.label("too far to measure", at: CGPoint(x: p.box.midX, y: p.box.maxY), tint: .warn))
                 continue
             }
+            var r = runners[p.id] ?? Runner()
+            // Seen again after a gap: carry on from here, don't count the jump.
+            if let last = r.steps.last, t - last.at > 1 || t < last.at { r.steps = []; r.counted = nil }
+            r.steps.append((t, spot))
+            r.steps.removeAll { t - $0.at > 2 }
 
-            var steps = history[track.id] ?? []
-            if let last = steps.last {
-                let dx = Double(here.x - last.court.x)
-                let dy = Double(here.y - last.court.y)
-                let moved = (dx * dx + dy * dy).squareRoot()
-                // A foot of jitter per frame at thirty frames a second would
-                // accumulate into a mile of imaginary running over a match, so
-                // movement under three inches is treated as standing still.
-                if moved > 0.25, moved < 15 {
-                    distanceFeet[track.id, default: 0] += moved
-                    sessionFeet += moved
+            if let from = r.counted {
+                let moved = Double(hypot(spot.x - from.x, spot.y - from.y))
+                if moved > 1 {
+                    if moved < 15 { r.feet += moved; sessionFeet += moved }
+                    r.counted = spot
+                }
+            } else { r.counted = spot }
+
+            // Over about a third of a second: frame to frame is mostly noise.
+            var mph = 0.0
+            if let from = r.steps.last(where: { t - $0.at >= 0.3 }) {
+                let speed = SportCourt.mph(feetPerSecond:
+                    Double(hypot(spot.x - from.spot.x, spot.y - from.spot.y)) / (t - from.at))
+                if speed < 25 {
+                    mph = speed
+                    r.top = max(r.top, speed)
+                    sessionTop = max(sessionTop, speed)
                 }
             }
-            steps.append(Step(court: here, at: now))
-            // About two seconds of history at full rate.
-            if steps.count > 60 { steps.removeFirst(steps.count - 60) }
-            history[track.id] = steps
+            fastest = max(fastest ?? 0, mph)
 
-            // Speed over a window rather than frame to frame: a single frame's
-            // gap is a few hundredths of a second, and dividing position noise
-            // by that produces speeds no human has ever run.
-            if let window = steps.last(where: { now - $0.at >= 0.3 }) ?? steps.first,
-               now - window.at > 0.08 {
-                let dx = Double(here.x - window.court.x)
-                let dy = Double(here.y - window.court.y)
-                let fps = (dx * dx + dy * dy).squareRoot() / (now - window.at)
-                let mph = TennisCourt.mph(feetPerSecond: fps)
-                if mph.isFinite, mph < 30 {
-                    liveSpeeds.append(mph)
-                    if mph > (topMPH[track.id] ?? 0) { topMPH[track.id] = mph }
-                    if mph > sessionTopMPH { sessionTopMPH = mph }
-                }
-            }
-
-            // The path behind them, in picture space so it draws over the court.
-            let trail = steps.suffix(45).compactMap { step -> CGPoint? in
-                guard let p = imagePoint(for: step.court, court: court) else { return nil }
-                return p
-            }
+            let trail = r.steps.compactMap { court.imagePoint($0.spot) }
             if trail.count > 2 { out.shapes.append(.polyline(trail, tint: .flow)) }
 
-            let covered = distanceFeet[track.id] ?? 0
-            let best = topMPH[track.id] ?? 0
-            let speedNow = liveSpeeds.last ?? 0
-            out.shapes.append(.label(
-                String(format: "%.1f mph · %.0f ft covered · best %.1f", speedNow, covered, best),
-                at: CGPoint(x: track.box.midX, y: track.box.maxY),
-                tint: .flow))
+            var caption = String(format: "%.1f mph · %.0f ft run · best %.1f", mph, r.feet, r.top)
+            // The kitchen line is 7 feet from the net; up at it means within a stride.
+            if now == .pickleball, let feet = court.fromNet(spot), feet < 10 {
+                atKitchen += 1
+                caption = "At the kitchen · " + caption
+            }
+            out.shapes.append(.label(caption, at: CGPoint(x: p.box.midX, y: p.box.maxY), tint: .flow))
+            runners[p.id] = r
         }
 
-        if let fastest = liveSpeeds.max() {
+        if now == .pickleball, !players.isEmpty {
+            out.badge = "\(atKitchen) of \(players.count) at the kitchen"
+        } else if let fastest {
             out.badge = String(format: "%.1f mph", fastest)
         }
         if sessionFeet > 1 {
-            out.total = String(format: "%.0f ft covered · top %.1f mph", sessionFeet, sessionTopMPH)
+            out.total = String(format: "%.0f ft run · top %.1f mph", sessionFeet, sessionTop)
         }
         return out.isEmpty ? nil : out
-    }
-
-    /// Court feet back to a picture point, for drawing the trail. The homography
-    /// only runs one way, so this re-derives the picture position from the
-    /// stored history's own source rather than inverting the matrix.
-    private func imagePoint(for courtPoint: CGPoint, court: TennisCourt) -> CGPoint? {
-        let corners = court.corners
-        guard corners.count == 4 else { return nil }
-        let w = court.extent.widthFeet, d = court.extent.depthFeet
-        guard w > 0, d > 0 else { return nil }
-        // Bilinear across the marked quad is not the projective inverse, but the
-        // error over a trail that is only there to show the shape of the running
-        // is far below a line's width, and it costs nothing.
-        let u = min(max(Double(courtPoint.x) / w, 0), 1)
-        let v = min(max(Double(courtPoint.y) / d, 0), 1)
-        let nl = corners[0], nr = corners[1]
-        let fr = corners[2], fl = corners[3]
-        let near = CGPoint(x: nl.x + (nr.x - nl.x) * u, y: nl.y + (nr.y - nl.y) * u)
-        let far  = CGPoint(x: fl.x + (fr.x - fl.x) * u, y: fl.y + (fr.y - fl.y) * u)
-        return CGPoint(x: near.x + (far.x - near.x) * v,
-                       y: near.y + (far.y - near.y) * v)
     }
 }
 
@@ -177,9 +130,9 @@ final class CourtMovementLayer: VideoAILayer {
 ///     scaled by the player's own torso so it holds at any distance.
 ///   • Balance — how far the head sits outside the base of the feet.
 final class StrokeFormLayer: VideoAILayer {
-    let id = "tennis.form"
+    let id = "sport.form"
     let title = "Stroke form"
-    let detail = "Knee bend, how far the shoulders have turned ahead of the hips, contact height and balance. Works without marking the court."
+    let detail = "Knee bend, how far the shoulders have turned ahead of the hips, contact height and balance."
     let group = LayerGroup.sports
     let modality = LayerModality.video
     let availability = LayerAvailability.available
@@ -198,7 +151,7 @@ final class StrokeFormLayer: VideoAILayer {
         // The biggest player in the picture. Points come back with x and y in the
         // same units: measured on raw normalized points, a widescreen picture
         // squashes sideways distances and every angle comes out wrong.
-        guard let person = try TennisPlayers.shared.players(in: ctx).first else { return nil }
+        guard let person = try SportPlayers.shared.players(in: ctx).first else { return nil }
         func point(_ j: VNHumanBodyPoseObservation.JointName) -> CGPoint? { person.square(j) }
 
         var readings: [String] = []
@@ -305,24 +258,16 @@ final class StrokeFormLayer: VideoAILayer {
 /// path. That solves the hard half — finding a motion-blurred ball nobody could
 /// reliably box with an object detector.
 ///
-/// The honest limitation is height. The court marking measures the ground, and
-/// a ball in the air projects onto that ground further from the camera than it
-/// really is, so a ball struck at shoulder height reads fast. Rather than invent
-/// a correction that would need the camera's own height and tilt to mean
-/// anything, this reports a range and says which readings to trust: a ball
-/// tracked low — just before or after the bounce — is close to the truth, and a
-/// high serve is the worst case.
+/// The limit is height. Only the ground is measured, and a ball in the air maps
+/// to a spot further off than it is, so a high one reads fast. The speed is given
+/// as a range, wider when the ball is heading at the camera or away from it.
 final class BallSpeedLayer: VideoAILayer {
-    let id = "tennis.ball"
+    let id = "sport.ball"
     let title = "Ball speed"
-    let detail = "Tracks the ball and reports how fast it is going, as a range. Best with the iPad at the side of the court level with the net. Needs the court marked."
+    let detail = "Tracks the ball and reports how fast it is going, as a range. Closest to true with the camera at the side of the court. Starts once the court is found."
     let group = LayerGroup.sports
     let modality = LayerModality.video
-    var availability: LayerAvailability {
-        TennisCourt.shared.isCalibrated
-            ? .available
-            : .needsSetup("Mark the court first — the draw button, then Tennis court")
-    }
+    let availability = LayerAvailability.available
     let warmAtLaunch = false
 
     private var request: VNDetectTrajectoriesRequest?
@@ -347,13 +292,15 @@ final class BallSpeedLayer: VideoAILayer {
     }
 
     func process(_ ctx: FrameContext) throws -> LayerOutput? {
-        guard let request, TennisCourt.shared.isCalibrated else { return nil }
+        SportCourt.shared.update(ctx)
+        guard let request, let sport = SportCourt.shared.sport else { return nil }
         try ctx.handler.perform([request])
         guard let paths = request.results, !paths.isEmpty else { return nil }
 
-        let court = TennisCourt.shared
+        let court = SportCourt.shared
         var out = LayerOutput()
         var best: Double?
+        var tol = 0.25
 
         for path in paths {
             let points = path.detectedPoints.map(\.location)
@@ -371,17 +318,16 @@ final class BallSpeedLayer: VideoAILayer {
             guard let a = court.courtPoint(first), let b = court.courtPoint(last),
                   court.isMeasurable(a), court.isMeasurable(b) else { continue }
             guard let feet = court.feet(from: first, to: last), feet > 0.5 else { continue }
-            let mph = TennisCourt.mph(feetPerSecond: feet / seconds)
+            let mph = SportCourt.mph(feetPerSecond: feet / seconds)
 
-            // A tennis ball does not travel at four miles an hour, and the
-            // fastest serve ever recorded is about 163. Anything outside that is
-            // a bird, a bug on the lens, or a path fitted to noise.
-            guard mph > 15, mph < 170 else { continue }
+            // Outside what each sport's ball does, it's a bird, a bug on the
+            // lens, or a path fitted to noise.
+            guard sport == .tennis ? (mph > 15 && mph < 170) : (mph > 8 && mph < 90) else { continue }
 
             out.shapes.append(.polyline(points, tint: .alert))
             out.shapes.append(.label(String(format: "%.0f mph", mph),
                                      at: last, tint: .alert))
-            if best == nil || mph > best! { best = mph }
+            if best == nil || mph > best! { best = mph; tol = court.ballTolerance(from: first, to: last) }
 
             // One strike can be reported over several consecutive frames as the
             // path grows, so a shot is only counted once per half second.
@@ -394,10 +340,7 @@ final class BallSpeedLayer: VideoAILayer {
         }
 
         if let best {
-            // Reported as a band, and how wide the band is depends on where the
-            // iPad is standing. A single figure would imply a precision the
-            // ground-plane assumption cannot support from any placement.
-            let tol = court.placement.ballTolerance
+            // A band, because the ball's height above the ground isn't known.
             out.badge = String(format: "%.0f–%.0f mph", best * (1 - tol), best * (1 + tol))
         }
         if shots > 0 {

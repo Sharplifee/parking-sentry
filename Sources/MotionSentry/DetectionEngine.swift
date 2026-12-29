@@ -262,7 +262,7 @@ final class DetectionEngine: NSObject, ObservableObject {
                 self.isRunning = true
                 self.status = "Learning background"
                 if self.settings.recordFullSession {
-                    self.clips.startSession(label: self.settings.sportsMode ? "tennis-session" : "session")
+                    self.clips.startSession(label: self.settings.sportsMode ? "sport-session" : "session")
                 }
                 self.tracker.reset()
                 self.gate.reset()

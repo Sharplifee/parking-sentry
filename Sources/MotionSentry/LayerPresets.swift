@@ -32,20 +32,12 @@ struct LayerPreset: Identifiable {
 
     static let all: [LayerPreset] = [
         LayerPreset(
-            id: "tennis",
-            name: "Tennis session",
-            detail: "Skeleton, every stroke named and counted, player speed, form, and ball speed.",
-            icon: "figure.tennis",
-            layers: ["tennis.skeleton", "tennis.strokes", "tennis.movement",
-                     "tennis.form", "tennis.ball"],
-            sports: true),
-
-        LayerPreset(
-            id: "tennis.form",
-            name: "Form only",
-            detail: "Skeleton, stroke names and body position. Works without marking the court.",
-            icon: "figure.cooldown",
-            layers: ["tennis.skeleton", "tennis.strokes", "tennis.form"],
+            id: "sport",
+            name: "Sport",
+            detail: "Tennis or pickleball, worked out by itself. Strokes, movement, form and ball speed.",
+            icon: "figure.pickleball",
+            layers: ["sport.court", "sport.skeleton", "sport.strokes", "sport.movement",
+                     "sport.form", "sport.ball"],
             sports: true),
 
         LayerPreset(

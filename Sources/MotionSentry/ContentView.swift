@@ -164,9 +164,6 @@ struct ContentView: View {
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showPeople) { PeopleView() }
-        .onChange(of: router.openCourtMarking) { _, open in
-            if open { drawMode = .court; router.openCourtMarking = false }
-        }
         .onChange(of: router.openRecordings) { _, open in
             if open { showClips = true; router.openRecordings = false }
         }

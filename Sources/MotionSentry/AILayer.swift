@@ -45,7 +45,7 @@ enum LayerGroup: String, CaseIterable, Identifiable {
     /// layers are never mixed into the sentry list, because a camera watching a
     /// tennis court and a camera watching a driveway are different jobs and
     /// offering both at once makes neither obvious.
-    case sports      = "Sports science"
+    case sports      = "Sport"
 
     var id: String { rawValue }
 
@@ -60,7 +60,7 @@ enum LayerGroup: String, CaseIterable, Identifiable {
         case .language:   return "text.alignleft"
         case .multimodal: return "square.stack.3d.up"
         case .sensors:    return "gyroscope"
-        case .sports:     return "figure.tennis"
+        case .sports:     return "figure.pickleball"
         case .analytics:  return "chart.bar"
         case .privacy:    return "eye.slash"
         }
@@ -185,7 +185,7 @@ final class SharedFrameVision {
 
     init(handler: VNImageRequestHandler) { self.handler = handler }
 
-    /// Everyone's joints, for the tennis layers.
+    /// Everyone's joints, for the sport layers.
     func bodyPoses() throws -> [VNHumanBodyPoseObservation] {
         if let bodies { return bodies }
         let request = VNDetectHumanBodyPoseRequest()
@@ -533,6 +533,11 @@ final class LayerRegistry: ObservableObject {
             "leftSports": leaving,
             "switchedOff": stale.count
         ])
+    }
+
+    /// Everything sport mode does, on.
+    func startSport() {
+        for layer in all where layer.group.isSports { setActive(layer.id, true) }
     }
 
     /// Flipping a layer. Warming happens here rather than on the first frame so the

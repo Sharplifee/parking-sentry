@@ -3,10 +3,10 @@ import Foundation
 import Vision
 
 /// The players in the current frame, with a number that stays with each one.
-/// Shared by the tennis layers so they agree on who is who and the body-pose
+/// Shared by the sport layers so they agree on who is who and the body-pose
 /// request runs once a frame. Capture queue only.
-final class TennisPlayers {
-    static let shared = TennisPlayers()
+final class SportPlayers {
+    static let shared = SportPlayers()
 
     typealias Joint = VNHumanBodyPoseObservation.JointName
 
@@ -18,6 +18,14 @@ final class TennisPlayers {
         /// Picture width over height. Normalized x and y are different sizes, so
         /// anything measuring a length or an angle has to go through `square(_:)`.
         let aspect: CGFloat
+
+        /// Where they're standing: between the ankles, or the foot of the box.
+        var feet: CGPoint {
+            let ankles = [joints[.leftAnkle], joints[.rightAnkle]].compactMap { $0 }
+            guard !ankles.isEmpty else { return CGPoint(x: box.midX, y: box.minY) }
+            return CGPoint(x: ankles.map(\.x).reduce(0, +) / CGFloat(ankles.count),
+                           y: ankles.map(\.y).reduce(0, +) / CGFloat(ankles.count))
+        }
 
         /// A joint in units where x and y are the same size.
         func square(_ j: Joint) -> CGPoint? {
@@ -34,6 +42,7 @@ final class TennisPlayers {
     func players(in ctx: FrameContext) throws -> [Player] {
         if ctx.frameIndex == frame { return current }
         frame = ctx.frameIndex
+        SportCourt.shared.update(ctx)
         let now = ctx.timestamp.seconds
         let aspect = CGFloat(ctx.width) / CGFloat(max(1, ctx.height))
 
@@ -54,11 +63,21 @@ final class TennisPlayers {
             guard !box.isNull else { continue }
             bodies.append((joints, box))
         }
+        // With the court known, leave out anyone who isn't on it. If that leaves
+        // nobody, the court is likelier wrong than the players.
+        let court = SportCourt.shared
+        if court.isFound {
+            let playing = bodies.filter { joints, box in
+                let y = [joints[.leftAnkle], joints[.rightAnkle]].compactMap { $0?.y }.min() ?? box.minY
+                return court.courtPoint(CGPoint(x: box.midX, y: y)).map(court.isInPlay) ?? false
+            }
+            if !playing.isEmpty { bodies = playing }
+        }
         bodies.sort { $0.1.height > $1.1.height }
 
         known.removeAll { now - $0.seen > 2 || now < $0.seen }
         var taken = Set<Int>()
-        current = bodies.prefix(TennisPlayers.maxPlayers).map { joints, box in
+        current = bodies.prefix(SportPlayers.maxPlayers).map { joints, box in
             let centre = CGPoint(x: box.midX, y: box.midY)
             func gap(_ c: CGPoint) -> CGFloat { hypot((c.x - centre.x) * aspect, c.y - centre.y) }
             let match = known.filter { !taken.contains($0.id) && gap($0.centre) < max($0.height, box.height) * 0.6 }
@@ -69,6 +88,11 @@ final class TennisPlayers {
             known.removeAll { $0.id == id }
             known.append((id, centre, box.height, now))
             return Player(id: id, joints: joints, box: box, aspect: aspect)
+        }
+        for p in current {
+            if let c = SportCourt.shared.courtPoint(p.feet), let feet = SportCourt.shared.fromNet(c) {
+                SportCourt.shared.noteFromNet(feet)
+            }
         }
         return current
     }

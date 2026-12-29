@@ -209,7 +209,6 @@ struct ToolRail: View {
                 Button("Zone to watch") { drawMode = .zone }
                 Button("Line to count crossings") { drawMode = .line }
                 Button("Window to look through") { drawMode = .window }
-                Button("Tennis court") { drawMode = .court }
                 Button("Area to never record") { drawMode = .redaction }
             }
 

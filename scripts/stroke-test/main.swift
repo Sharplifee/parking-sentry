@@ -5,7 +5,7 @@ import Foundation
 
 let rows = try! String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8)
     .split(separator: "\n").map { $0.split(separator: ",").map { Double($0)! } }
-let truth: [(Double, TennisStroke)] = [
+let truth: [(Double, SportStroke)] = [
     (58, .forehandGroundstroke), (143, .forehandGroundstroke),
     (217, .backhandVolley), (277, .backhandVolley), (338, .backhandVolley),
     (396, .forehandVolley), (522, .forehandVolley), (594, .forehandVolley),
@@ -16,7 +16,7 @@ let truth: [(Double, TennisStroke)] = [
 var failed = false
 for step in [1, 2, 3] {
     for start in 0..<step {
-        var found: [(Double, TennisStroke)] = []
+        var found: [(Double, SportStroke)] = []
         var reader = StrokeReader(), clip = -1.0
         for row in rows where (Int(row[1]) - start) % step == 0 {
             if row[0] != clip { clip = row[0]; reader = StrokeReader() }
@@ -29,7 +29,7 @@ for step in [1, 2, 3] {
 }
 
 // A made-up serve: racket hand from the ready position, up overhead, down across.
-var reader = StrokeReader(), serve: [TennisStroke] = []
+var reader = StrokeReader(), serve: [SportStroke] = []
 let path: [(Double, Double, Double)] = [(0, 0.3, -0.8), (0.6, 0.6, -0.5), (1.0, 0.7, 0.2), (1.2, 0.3, 1.0),
                                         (1.3, 0.1, 1.1), (1.45, -0.3, 0.1), (1.6, -0.6, -0.9), (2.4, 0.3, -0.8), (3.5, 0.3, -0.8)]
 for f in 0..<105 {

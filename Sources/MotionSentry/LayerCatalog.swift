@@ -107,6 +107,7 @@ enum LayerCatalog {
         // Sports science. Registered with everything else, but kept in its own
         // group so the layer list never shows these alongside the sentry layers.
         layers += [
+            CourtFinderLayer(),
             PlayerSkeletonLayer(),
             StrokeNameLayer(),
             CourtMovementLayer(),
@@ -128,6 +129,8 @@ enum LayerCatalog {
             UserDefaults.standard.set(true, forKey: introduced)
             LayerRegistry.shared.setActive("window.watch", true)
         }
+        // Sport mode runs all of its layers; nothing in it needs choosing.
+        if Settings.shared.sportsMode { LayerRegistry.shared.startSport() }
         LayerGeometry.shared.refreshCaches()
         EventLog.action("layers.registered", [
             "total": layers.count,
