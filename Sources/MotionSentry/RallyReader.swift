@@ -336,12 +336,14 @@ final class RallyReader {
         /// A ball that was just struck to this player from the other end is being
         /// returned, however deep they stand. Nobody serves one.
         func struck(_ j: Int, _ b: Seat) -> Bool {
+            let quick = rules.sport == .tennis ? 32.0 : 18.0
             for i in stride(from: j - 1, through: 0, by: -1) {
                 let T = N[j].t - N[i].t
                 if T < 0.6 { continue }
                 if T > 1.8 { return false }
                 for a in who[i] where a.isNear != b.isNear {
-                    if let f = link(i, a, j, b, false), f.good > 0.8, f.seen > 0.75, f.rms < 3, f.mph > (rules.sport == .tennis ? 32 : 18) { return true }
+                    guard let f = link(i, a, j, b, false) else { continue }
+                    if f.good > 0.8, f.seen > 0.75, f.mph > quick, f.rms < 3 { return true }
                 }
             }
             return false
