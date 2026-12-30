@@ -93,7 +93,7 @@ struct BallMapView: View {
             sports
             Spacer()
             Image(systemName: "circle.grid.cross").font(.system(size: 40, weight: .light)).foregroundStyle(.secondary)
-            Text("No \(sport.title.lowercased()) balls yet").font(Style.title)
+            Text("No \(sport.title.lowercased()) shots yet").font(Style.title)
             Text("Point the camera at the whole court from behind one end, up high if you can. The map fills in after each rally.")
                 .font(Style.body).foregroundStyle(.secondary).multilineTextAlignment(.center)
             Spacer(); Spacer()
