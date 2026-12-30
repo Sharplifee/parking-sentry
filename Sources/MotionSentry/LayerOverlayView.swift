@@ -187,6 +187,16 @@ struct LayerOverlayView: View {
                 }
             }
 
+        case .heat(let squares):
+            for s in squares {
+                guard let first = s.corners.first else { continue }
+                var path = Path()
+                path.move(to: point(first, video))
+                for p in s.corners.dropFirst() { path.addLine(to: point(p, video)) }
+                path.closeSubpath()
+                ctx.fill(path, with: .color(HeatRamp.color(s.value).opacity(min(0.62, 0.15 + s.value * 0.55))))
+            }
+
         case .label(let text, let at, let tint):
             let p = point(at, video)
             labels.append(PendingLabel(text: text, anchor: p,

@@ -161,6 +161,14 @@ enum LayerShape {
     /// Row-major grid of 0–1 intensities, origin bottom-left.
     case grid(values: [Double], cols: Int, rows: Int, tint: LayerTint)
     case label(String, at: CGPoint, tint: LayerTint)
+    /// Squares on the ground, seen in perspective, warmer where the value is higher.
+    case heat([HeatSquare])
+}
+
+struct HeatSquare {
+    let corners: [CGPoint]
+    /// 0 to 1.
+    let value: Double
 }
 
 // MARK: - Input
@@ -358,6 +366,10 @@ protocol AILayer: AnyObject {
     /// False for layers heavy enough that holding them resident when unused is
     /// not worth the memory; those load on first activation.
     var warmAtLaunch: Bool { get }
+    /// Runs on every second picture when the camera is at full speed. Layers that
+    /// share the player tracker all say yes, so they land on the same pictures and
+    /// it runs once for all of them, leaving the pictures between to the ball.
+    var everyOther: Bool { get }
 
     func warm()
     func cool()
@@ -366,6 +378,7 @@ protocol AILayer: AnyObject {
 extension AILayer {
     var preferredInterval: Int { 1 }
     var warmAtLaunch: Bool { true }
+    var everyOther: Bool { false }
     func warm() {}
     func cool() {}
 }
@@ -488,6 +501,7 @@ final class LayerRegistry: ObservableObject {
         case .privacy:   return 0   // redactions are the base image
         case .sensors:   return 1   // depth and flow washes cover the frame
         case .analytics: return 2   // zones and lines, under the subjects inside them
+        case .sports where layer.id == "sport.map": return 1   // heat lies on the ground
         case .sports:    return 2   // running trails belong under the player, not over
         default:         return 3   // boxes and labels on top, where they are legible
         }
@@ -584,6 +598,7 @@ final class LayerRegistry: ObservableObject {
     /// app terminated the first time any strided layer was asked whether it was
     /// due, which is every layer with an interval above 1.
     private func due(_ layer: AILayer, frame: Int) -> Bool {
+        if layer.everyOther, frame % 2 == 1, PowerManager.captureFPSSnapshot > 24 { return false }
         lock.lock(); defer { lock.unlock() }
         let interval = max(layer.preferredInterval, intervalOverride[layer.id] ?? 1)
         guard interval > 1 else { return true }

@@ -13,6 +13,7 @@ struct ContentView: View {
     @State private var showWelcome = !UserDefaults.standard.bool(forKey: "hasSeenWelcome")
     @State private var showWall = false
     @State private var showSource = false
+    @State private var showBallMap = false
     @ObservedObject private var remote = RemoteControl.shared
     @ObservedObject private var power = PowerManager.shared
     @State private var pinchStart: CGFloat = 1
@@ -164,6 +165,7 @@ struct ContentView: View {
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showPeople) { PeopleView() }
+        .sheet(isPresented: $showBallMap) { BallMapView().preferredColorScheme(.dark) }
         .onChange(of: router.openRecordings) { _, open in
             if open { showClips = true; router.openRecordings = false }
         }
@@ -237,7 +239,8 @@ struct ContentView: View {
                  onFlip: { engine.flipCamera(); pinchStart = 1 },
                  onStealth: { enterStealth() },
                  onWall: { showWall = true },
-                 onSource: { showSource = true })
+                 onSource: { showSource = true },
+                 onBallMap: { showBallMap = true })
             .environmentObject(engine)
             .environmentObject(settings)
     }

@@ -13,8 +13,7 @@ import Foundation
 /// court if the camera shifts, starts again if it's lost, and keeps checking
 /// whether the sport has changed.
 ///
-/// Only the ground is measured. A ball in the air maps to a point further away
-/// than it really is, so ball speeds are given as a range.
+/// Only the ground is measured here. The ball's flight is `BallTracker`'s job.
 final class SportCourt: ObservableObject {
     static let shared = SportCourt()
 
@@ -54,6 +53,17 @@ final class SportCourt: ObservableObject {
     }
     var sport: CourtSport? { current?.sport }
     var isFound: Bool { current != nil }
+
+    /// The court as seen in a picture 960 across, which is what the ball code
+    /// works in, and that picture's width over height.
+    var wide: (fit: CourtFit, aspect: Double)? {
+        lock.lock(); defer { lock.unlock() }
+        guard var f = fit, size.width > 1, size.height > 1 else { return nil }
+        let k = 960 / Double(size.width)
+        for i in 0..<6 { f.h[i] *= k }
+        f.focal *= k
+        return (f, Double(size.width / size.height))
+    }
 
     /// Where a picture point is on the ground, in court feet. Picture points are
     /// normalized with a bottom-left origin.
@@ -112,16 +122,6 @@ final class SportCourt: ObservableObject {
     /// Feet from the net.
     func fromNet(_ c: CGPoint) -> Double? {
         sport.map { abs(Double(c.y) - $0.depth / 2) }
-    }
-
-    /// How far off a ball's speed could be, as a fraction. A ball crossing the
-    /// view barely changes distance; one coming at the camera changes it a lot.
-    func ballTolerance(from a: CGPoint, to b: CGPoint) -> Double {
-        guard let fit = current, let p = courtPoint(a), let q = courtPoint(b) else { return 0.25 }
-        let dx = Double(q.x - p.x), dy = Double(q.y - p.y)
-        let vx = Double(p.x) - fit.camera.x, vy = Double(p.y) - fit.camera.y
-        let l = hypot(dx, dy) * hypot(vx, vy)
-        return l > 0 ? 0.10 + 0.15 * abs(dx * vx + dy * vy) / l : 0.25
     }
 
     static func mph(feetPerSecond: Double) -> Double { feetPerSecond * 0.681818 }

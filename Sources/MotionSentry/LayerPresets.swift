@@ -34,10 +34,10 @@ struct LayerPreset: Identifiable {
         LayerPreset(
             id: "sport",
             name: "Sport",
-            detail: "Tennis or pickleball, worked out by itself. Strokes, movement, form and ball speed.",
+            detail: "Tennis or pickleball, worked out by itself. Strokes, movement, form, the ball and its map.",
             icon: "figure.pickleball",
             layers: ["sport.court", "sport.skeleton", "sport.strokes", "sport.movement",
-                     "sport.form", "sport.ball"],
+                     "sport.form", "sport.ball", "sport.map"],
             sports: true),
 
         LayerPreset(

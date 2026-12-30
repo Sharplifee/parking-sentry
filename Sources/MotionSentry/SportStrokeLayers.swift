@@ -12,6 +12,7 @@ final class PlayerSkeletonLayer: VideoAILayer {
     let modality = LayerModality.video
     let availability = LayerAvailability.available
     let warmAtLaunch = false
+    let everyOther = true
 
     private typealias Joint = SportPlayers.Joint
     private static let parts: [(LayerTint, [(Joint, Joint)])] = [
@@ -60,6 +61,7 @@ final class StrokeNameLayer: VideoAILayer {
     let modality = LayerModality.video
     let availability = LayerAvailability.available
     let warmAtLaunch = false
+    let everyOther = true
 
     /// One arm followed as if it held the racket or paddle.
     private struct Arm {

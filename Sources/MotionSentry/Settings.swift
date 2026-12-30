@@ -63,7 +63,12 @@ final class Settings: ObservableObject {
     /// wants continuous measurement of someone who is deliberately moving fast
     /// the whole time. Leaving both sets in one list buried the three layers
     /// that mattered among fifty-nine that did not.
-    @Published var sportsMode: Bool { didSet { d.set(sportsMode, forKey: "sportsMode") } }
+    @Published var sportsMode: Bool {
+        didSet {
+            d.set(sportsMode, forKey: "sportsMode")
+            Task { @MainActor in PowerManager.shared.modeChanged() }
+        }
+    }
 
     // MARK: Recording
     /// Save a clip on every confirmed detection.

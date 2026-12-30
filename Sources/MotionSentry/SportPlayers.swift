@@ -39,6 +39,9 @@ final class SportPlayers {
     private var nextID = 1
     private static let maxPlayers = 4
 
+    /// This picture's players if somebody has already asked for them.
+    func already(_ ctx: FrameContext) -> [Player]? { ctx.frameIndex == frame ? current : nil }
+
     func players(in ctx: FrameContext) throws -> [Player] {
         if ctx.frameIndex == frame { return current }
         frame = ctx.frameIndex

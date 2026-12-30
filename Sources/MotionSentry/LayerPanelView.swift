@@ -193,7 +193,12 @@ struct LayerPanelView: View {
                     // it, so the two never run at once.
                     registry.leaveMode(sports: settings.sportsMode)
                     settings.sportsMode = newValue
-                    if newValue { registry.startSport() }
+                    if newValue {
+                        // Slows the camera down for dark glass, and its button
+                        // makes way for the ball map.
+                        if settings.glassMode { engine.setGlassMode(false) }
+                        registry.startSport()
+                    }
                 })) {
                 Text("Sentry").tag(false)
                 Text("Sport").tag(true)

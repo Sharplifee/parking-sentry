@@ -1,0 +1,49 @@
+# Checks the ball tracking without a phone: compiles the whole app, runs the ball
+# maths on made-up rallies, runs the ball model for real, and photographs the map.
+name: Ball check
+on:
+  workflow_dispatch:
+  push:
+    branches: [ball-check]
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          brew install xcodegen
+      - name: Ball maths
+        run: |
+          cd Sources/MotionSentry
+          swiftc -O CourtFitter.swift BallFlight.swift BallPath.swift RallyReader.swift BallMap.swift ../../scripts/ball-test/main.swift -o /tmp/bt
+          /tmp/bt -save ../../scripts/ball-check/App
+      - name: Ball model
+        if: always()
+        run: |
+          swiftc -O Sources/MotionSentry/BallPath.swift Sources/MotionSentry/BallHeat.swift scripts/ball-check/model/main.swift -o /tmp/bm
+          /tmp/bm Sources/MotionSentry/ML/BallFinder.mlpackage
+      - name: Whole app compiles
+        if: always()
+        run: |
+          xcodegen generate
+          set -o pipefail
+          xcodebuild -project MotionSentry.xcodeproj -scheme MotionSentry -destination 'generic/platform=iOS' -derivedDataPath /tmp/dd CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|warning:.*Ball|BUILD" | sort -u | tail -40
+          find /tmp/dd -name "BallFinder.mlmodelc" -maxdepth 8 | head -2
+      - name: Pictures of the map
+        if: always()
+        run: |
+          cd scripts/ball-check
+          xcodegen generate
+          D=$(xcrun simctl list devices available -j | python3 -c "import json,sys;print(next(x['udid'] for r,v in json.load(sys.stdin)['devices'].items() if 'iOS' in r for x in v if x['name'].startswith('iPhone')))")
+          xcrun simctl boot $D; xcrun simctl bootstatus $D -b
+          set -o pipefail
+          xcodebuild -project BallCheck.xcodeproj -scheme BallCheck -destination "id=$D" -derivedDataPath /tmp/bc build 2>&1 | grep -E "error:|BUILD" | sort -u
+          xcrun simctl install $D /tmp/bc/Build/Products/Debug-iphonesimulator/BallCheck.app
+          mkdir -p /tmp/shots
+          shot() { xcrun simctl terminate $D com.connor.BallCheck 2>/dev/null || true; xcrun simctl launch $D com.connor.BallCheck "${@:2}"; sleep 6; xcrun simctl io $D screenshot /tmp/shots/$1.png; }
+          shot land pickleball; shot tennis tennis; shot next pickleball next; shot drive pickleball drive paths; shot one pickleball one; shot speed pickleball speed; shot bottom pickleball bottom; shot empty empty
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: /tmp/shots }

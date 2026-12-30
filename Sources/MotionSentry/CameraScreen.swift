@@ -188,6 +188,7 @@ struct ToolRail: View {
     let onStealth: () -> Void
     let onWall: () -> Void
     let onSource: () -> Void
+    let onBallMap: () -> Void
     @State private var showDraw = false
 
     var body: some View {
@@ -212,10 +213,15 @@ struct ToolRail: View {
                 Button("Area to never record") { drawMode = .redaction }
             }
 
-            SentryToolButton(icon: settings.glassMode ? "car.fill" : "car",
-                             label: "Tinted glass mode",
-                             tone: settings.glassMode ? .alert : .neutral) {
-                engine.setGlassMode(!settings.glassMode)
+            // Sport has no parked cars to look into; its map goes here instead.
+            if settings.sportsMode {
+                SentryToolButton(icon: "circle.grid.cross", label: "Ball map", action: onBallMap)
+            } else {
+                SentryToolButton(icon: settings.glassMode ? "car.fill" : "car",
+                                 label: "Tinted glass mode",
+                                 tone: settings.glassMode ? .alert : .neutral) {
+                    engine.setGlassMode(!settings.glassMode)
+                }
             }
 
             // Which camera the layers run on. Tinted while reading anything

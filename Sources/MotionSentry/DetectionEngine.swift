@@ -617,7 +617,7 @@ final class DetectionEngine: NSObject, ObservableObject {
         // exceed the frame duration. 15 fps buys 1/15 s of light collection,
         // which is the whole point of the mode; movement inside a parked car
         // does not need 30 fps to be seen.
-        if settings.glassMode { target = min(target, 15) }
+        if settings.glassMode, !settings.sportsMode { target = min(target, 15) }
         let ranges = cam.activeFormat.videoSupportedFrameRateRanges
         guard let range = ranges.first else { return }
         let fps = Double(max(Int(range.minFrameRate), min(target, Int(range.maxFrameRate))))

@@ -58,6 +58,9 @@ final class PowerManager: ObservableObject {
         recompute()
     }
 
+    /// Sport mode asks more of the camera than watching a place does.
+    func modeChanged() { recompute() }
+
     private func recompute() {
         thermal = ProcessInfo.processInfo.thermalState
         lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -107,6 +110,15 @@ final class PowerManager: ObservableObject {
     /// GPU work and every encode. Detection does not need 30 — Vision is rate
     /// limited well below that anyway.
     var captureFPS: Int {
+        // A ball crosses the court in well under a second. Following it needs
+        // every picture the camera can give, so sport mode pays for them.
+        if Settings.shared.sportsMode {
+            switch budget {
+            case .full, .normal: return 30
+            case .reduced: return 24
+            case .minimal: return 10
+            }
+        }
         switch budget {
         case .full: return beingWatched ? 24 : 20
         case .normal: return 15

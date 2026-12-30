@@ -1,0 +1,13 @@
+# A tiny app that opens only the ball map, filled with made-up rallies, so its
+# screens can be looked at without a phone or a court.
+name: BallCheck
+options: { deploymentTarget: { iOS: "17.0" }, bundleIdPrefix: com.connor }
+settings: { SWIFT_VERSION: "5.0", GENERATE_INFOPLIST_FILE: YES, CODE_SIGNING_ALLOWED: NO, INFOPLIST_KEY_UILaunchScreen_Generation: YES }
+targets:
+  BallCheck:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: ../../Sources/MotionSentry
+        includes: [CourtFitter.swift, BallFlight.swift, BallPath.swift, RallyReader.swift, BallMap.swift, BallBook.swift, BallMapView.swift, Style.swift]

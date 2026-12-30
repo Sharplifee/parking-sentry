@@ -112,7 +112,8 @@ enum LayerCatalog {
             StrokeNameLayer(),
             CourtMovementLayer(),
             StrokeFormLayer(),
-            BallSpeedLayer()
+            BallLayer(),
+            BallHeatLayer()
         ]
 
         // The CLIP vocabulary is built from the bundled merge list; doing it here
