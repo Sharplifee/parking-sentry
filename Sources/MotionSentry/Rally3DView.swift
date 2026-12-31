@@ -65,7 +65,7 @@ struct Rally3DView: View {
         guard !R.isEmpty else { court.pause(); return }
         court.build(sport)
         if every {
-            let S = Array(R.joined().filter { $0.arc != nil }.suffix(200)), map = BallMap(sport)
+            let S = Array(R.joined().filter { $0.arc != nil }.suffix(120)), map = BallMap(sport)
             let F = map.field(BallMap.points(BallMap.balls(R), .land))
             court.show(every: S, floor: HeatRamp.picture(F, far: true),
                        size: CGSize(width: Double(F.cols) * F.step, height: Double(F.rows) * F.step), speeds: range(S))
@@ -82,9 +82,9 @@ struct Rally3DView: View {
     @ViewBuilder
     private func headline(_ R: [[BallShot]]) -> some View {
         if every {
-            let S = R.joined().filter { $0.arc != nil }, v = range(Array(S.suffix(200)))
+            let S = R.joined().filter { $0.arc != nil }, v = range(Array(S.suffix(120)))
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(min(200, S.count)) balls").font(.system(size: 28, weight: .medium))
+                Text("Last \(min(120, S.count)) balls").font(.system(size: 28, weight: .medium))
                 Text("Every hitter at this end. Glow is where they landed.").font(Style.caption).foregroundStyle(.white.opacity(0.7))
                 HStack(spacing: 6) {
                     Text("\(Int(v.lowerBound)) mph"); Capsule().fill(HeatRamp.bar).frame(width: 90, height: 6); Text("\(Int(v.upperBound)) mph")
@@ -106,7 +106,7 @@ struct Rally3DView: View {
                 Group {
                     if let g = s.netGap(rules) { Text(g > 0.05 ? "\(feet(g)) over the net" : "Touched the net") }
                     if let top = s.peak { Text("\(feet(top)) at its highest") }
-                    if let l = s.land { Text((s.aimed ? "Was heading " : "Landed ") + BallMap(sport).place(l)) }
+                    if let l = s.land { Text((s.aimed ? "Would have landed " : "Landed ") + BallMap(sport).place(l)) }
                     if s.arc == nil { Text("This ball wasn't seen well enough to rebuild") }
                 }
                 .font(Style.body).foregroundStyle(.white.opacity(0.85))

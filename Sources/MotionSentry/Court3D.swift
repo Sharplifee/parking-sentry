@@ -26,7 +26,8 @@ final class Court3D: NSObject, ObservableObject {
     private var lastTick = 0.0, lastShown = 0.0
 
     /// Around, up, away and what it looks at. The camera eases towards the goal.
-    private struct Rig { var yaw, pitch, far: Double; var x = 0.0, z = 0.0 }
+    /// `lift` and `slide` move the picture down and across, as shares of the distance.
+    private struct Rig { var yaw, pitch, far: Double; var lift = 0.0, slide = 0.0 }
     private var rig = Rig(yaw: 0.6, pitch: 0.5, far: 60), goal = Rig(yaw: 0.6, pitch: 0.5, far: 60)
     /// Width over height of the view, so the whole court fits on any screen.
     private var shape = 0.6
@@ -45,6 +46,7 @@ final class Court3D: NSObject, ObservableObject {
     override init() {
         super.init()
         scene.background.contents = UIColor(red: 0.035, green: 0.04, blue: 0.05, alpha: 1)
+        scene.fogColor = scene.background.contents ?? UIColor.black
         for n in [court, shots, folk] { scene.rootNode.addChildNode(n) }
 
         let lens = SCNCamera()
@@ -132,7 +134,7 @@ final class Court3D: NSObject, ObservableObject {
             g.firstMaterial = Court3D.flat(c)
             let n = SCNNode(geometry: g); n.position = SCNVector3(0, y, z); court.addChildNode(n)
         }
-        slab(2 * r.halfW + 24, long + 36, -0.08, 0, UIColor(red: 0.07, green: 0.085, blue: 0.1, alpha: 1))
+        slab(400, 400, -0.08, 0, UIColor(red: 0.06, green: 0.072, blue: 0.087, alpha: 1))
         slab(2 * r.halfW, long, -0.05, 0, UIColor(red: 0.105, green: 0.17, blue: 0.235, alpha: 1))
         if s == .pickleball { slab(2 * r.halfW, 2 * r.front, -0.03, 0, UIColor(red: 0.13, green: 0.21, blue: 0.29, alpha: 1)) }
         for l in s.lines {
@@ -210,7 +212,7 @@ final class Court3D: NSObject, ObservableObject {
         let c = s.isNear ? Court3D.near : Court3D.far, n = SCNNode()
         n.name = "\(s.rawValue)"
         let body = SCNCapsule(capRadius: 0.62, height: 5.7)
-        body.firstMaterial = Court3D.flat(c, 0.2)
+        body.firstMaterial = Court3D.flat(c, 0.15)
         let b = SCNNode(geometry: body); b.position.y = 2.85; b.renderingOrder = 4
         let ring = SCNTorus(ringRadius: 0.95, pipeRadius: 0.05); ring.firstMaterial = Court3D.flat(c, 0.9)
         let g = SCNNode(geometry: ring); g.position.y = 0.05
@@ -226,7 +228,7 @@ final class Court3D: NSObject, ObservableObject {
         for s in S {
             let g = s.near ? 1.0 : -1.0, v = s.mph.map { ($0 - speeds.lowerBound) / max(1, speeds.upperBound - speeds.lowerBound) }
             let c = v.map { q -> UIColor in let k = HeatRamp.rgb(0.25 + 0.75 * min(1, max(0, q))); return UIColor(red: k[0] / 255, green: k[1] / 255, blue: k[2] / 255, alpha: 1) } ?? UIColor(white: 0.5, alpha: 1)
-            if let t = Court3D.tube(s.flight.map { Vec($0.x * g, $0.y * g, $0.z) }, 0.06, Court3D.flat(c, S.count > 60 ? 0.55 : 0.8)) {
+            if let t = Court3D.tube(s.flight.map { Vec($0.x * g, $0.y * g, $0.z) }, S.count > 60 ? 0.045 : 0.07, Court3D.flat(c, S.count > 60 ? 0.3 : 0.7)) {
                 let n = SCNNode(geometry: t.0); n.renderingOrder = 3; shots.addChildNode(n)
             }
         }
@@ -310,6 +312,7 @@ final class Court3D: NSObject, ObservableObject {
         }
         let k = 1 - exp(-dt * 9)
         rig.yaw += (goal.yaw - rig.yaw) * k; rig.pitch += (goal.pitch - rig.pitch) * k; rig.far += (goal.far - rig.far) * k
+        rig.lift += (goal.lift - rig.lift) * k; rig.slide += (goal.slide - rig.slide) * k
         moveCamera()
         let still = abs(goal.yaw - rig.yaw) + abs(goal.pitch - rig.pitch) + abs(goal.far - rig.far) / 50 < 1e-3
         if !playing, still { l.invalidate(); link = nil }   // nothing moving costs nothing
@@ -321,23 +324,46 @@ final class Court3D: NSObject, ObservableObject {
     func aim(_ l: Look, animated: Bool = true) {
         look = l
         guard let sport else { return }
-        let r = BallRules.of(sport), W = 2 * r.halfW + 5, L = 2 * r.halfL + 5
         let (yaw, pitch): (Double, Double)
         switch l {
-        case .corner: (yaw, pitch) = (0.62, 0.42)
+        case .corner: (yaw, pitch) = shape < 1 ? (0.36, 0.52) : (0.75, 0.4)
         case .side: (yaw, pitch) = (.pi / 2, 0.13)
-        case .behind: (yaw, pitch) = (0, 0.3)
+        case .behind: (yaw, pitch) = (0, 0.36)
         case .above: (yaw, pitch) = (0, 1.5)
         }
-        // How much of the court lies across and up the picture from there.
-        let across = W * abs(cos(yaw)) + L * abs(sin(yaw)), deep = L * abs(cos(yaw)) + W * abs(sin(yaw))
-        let half = tan(18 * Double.pi / 180), tall = deep * sin(pitch) + 14 * cos(pitch)
-        let far = max(across / (2 * half * min(1, shape)), tall / (2 * half * min(1, 1 / shape))) + (l == .above ? 0 : deep * 0.32 * cos(pitch))
-        var to = Rig(yaw: yaw, pitch: pitch, far: far)
+        var to = fitted(yaw, pitch, BallRules.of(sport))
         while to.yaw - rig.yaw > .pi { to.yaw -= 2 * .pi }
         while to.yaw - rig.yaw < -.pi { to.yaw += 2 * .pi }
         goal = to
         if animated { run() } else { rig = to; moveCamera() }
+    }
+    /// The closest spot that keeps the whole court, and the air above it, inside the
+    /// part of the view the words leave free.
+    private func fitted(_ yaw: Double, _ pitch: Double, _ r: BallRules) -> Rig {
+        let th = tan(18 * Double.pi / 180) * max(1, shape), tv = tan(18 * Double.pi / 180) / min(1, shape)
+        let left = -0.93, right = 0.93, low = -0.9, high = shape < 1 ? 0.34 : 0.8
+        var P: [Vec] = []
+        for x in [-r.halfW - 1.5, r.halfW + 1.5] { for y in [-r.halfL - 2, r.halfL + 2] { for z in [0.0, 6] { P.append(Vec(x, y, z)) } } }
+        let sy = sin(yaw), cy = cos(yaw), sp = sin(pitch), cp = cos(pitch)
+        // Camera space: across, up, and away from the point it turns about.
+        let Q = P.map { p -> Vec in
+            let x = p.x, y = p.z - 2, z = -p.y, flat = x * sy + z * cy
+            return Vec(x * cy - z * sy, y * cp - flat * sp, -(y * sp + flat * cp))
+        }
+        func place(_ far: Double) -> (ok: Bool, lift: Double, slide: Double) {
+            var lift = 0.0, slide = 0.0, w = 9.0, h = 9.0
+            for _ in 0..<8 {
+                let X = Q.map { ($0.x - slide * far) / (max(1, far + $0.z) * th) }, Y = Q.map { ($0.y - lift * far) / (max(1, far + $0.z) * tv) }
+                w = X.max()! - X.min()!; h = Y.max()! - Y.min()!
+                slide += ((X.max()! + X.min()!) / 2 - (left + right) / 2) * th
+                lift += ((Y.max()! + Y.min()!) / 2 - (low + high) / 2) * tv
+            }
+            return (w <= right - left && h <= high - low, lift, slide)
+        }
+        var a = r.halfL * 1.1, b = 400.0
+        for _ in 0..<26 { let m = (a + b) / 2; if place(m).ok { b = m } else { a = m } }
+        let q = place(b)
+        return Rig(yaw: yaw, pitch: pitch, far: b, lift: q.lift, slide: q.slide)
     }
     func turn(_ dx: Double, _ dy: Double) {
         goal.yaw -= dx * 0.008
@@ -356,9 +382,14 @@ final class Court3D: NSObject, ObservableObject {
         aim(look, animated: false)
     }
     private func moveCamera() {
-        let c = cos(rig.pitch), y = 2.0
-        camera.position = SCNVector3(rig.far * c * sin(rig.yaw), y + rig.far * sin(rig.pitch), rig.far * c * cos(rig.yaw))
+        let sy = sin(rig.yaw), cy = cos(rig.yaw), sp = sin(rig.pitch), cp = cos(rig.pitch), up = rig.lift * rig.far, side = rig.slide * rig.far
+        camera.position = SCNVector3(rig.far * cp * sy + side * cy - up * sp * sy,
+                                     max(0.6, 2 + rig.far * sp + up * cp),
+                                     rig.far * cp * cy - side * sy - up * sp * cy)
         camera.eulerAngles = SCNVector3(-rig.pitch, rig.yaw, 0)
+        // The ground fades away instead of ending at an edge.
+        scene.fogStartDistance = rig.far * 1.25
+        scene.fogEndDistance = rig.far * 2.1
     }
 }
 
