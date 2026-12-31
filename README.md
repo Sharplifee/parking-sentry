@@ -9,7 +9,7 @@ An iPhone and iPad app that turns the camera into a smart security and analysis 
 - **Shared face list** across the owner's own cameras, so a person recognized at one location is recognized at the other.
 - Keeps tracking people when they're briefly hidden, for example behind a car.
 - Works with outside video feeds: USB cameras on USB-C iPads, MJPEG and HLS network cameras, or another phone running the app.
-- **Sport mode** for tennis and pickleball, with nothing to set up: finds the court, tells the sport, follows the players, names strokes, and tracks the ball. Ball speed, path, landing, in or out, replies, and a heat map of every ball with its spread. How it's checked: `scripts/ball-test` (made-up rallies with known answers, or real clips) and the `Ball check` workflow (push to the `ball-check` branch), which also runs the ball model and photographs the map.
+- **Sport mode** for tennis and pickleball, with nothing to set up: finds the court, tells the sport, follows the players, names strokes, and tracks the ball. Ball speed, path, landing, in or out, replies, a heat map of every ball with its spread, and each rally rebuilt in 3D on a court you can turn. How it's checked: `scripts/ball-test` (made-up rallies with known answers, or real clips) and the `Ball check` workflow (push to the `ball-check` branch), which also runs the ball model and photographs the map.
 
 ## How it's built
 
