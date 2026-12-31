@@ -41,6 +41,12 @@ struct BallShot: Codable, Identifiable {
     let path: [Spot2]
     /// The part nobody saw: from the racket that met it on to the floor.
     let ghost: [Spot2]
+    /// The same two in three dimensions, packed by `BallShot.pack`. Missing on
+    /// balls saved before heights were kept.
+    let arc: [Double]?
+    let rest: [Double]?
+    /// Where everyone stood at the hit: seat, x, y, over and over.
+    let people: [Double]?
 }
 
 /// Turns the ball's path, the players and the sound into rallies.
@@ -487,25 +493,37 @@ final class RallyReader {
             var start = ok ? f!.start : (inn.map { $0.rms < 5 } ?? false ? inn!.end : nil)
             // Below the floor, out of reach or on the wrong side of the net was misread.
             if let s = start, s.z < 0.05 || s.z > 11 || abs(s.x) > rules.halfW + 9 || abs(s.y) > rules.halfL + 14 || s.y * h.who.side < -0.8 { start = nil }
-            var land: Spot2?, margin = 0.0, aimed = false, ghost: [Spot2] = []
+            var land: Spot2?, margin = 0.0, aimed = false, ghost: [Spot2] = [], rest: [Vec] = []
             if ok, let f {
                 if let l = f.land { land = l; margin = max(0.2, (m?.land ?? 0.8) * 2) }
                 else if let a = BallFlight.aim(f), let e = a.err, e < 5 {
                     land = a.at; margin = max(0.3, e * 2); aimed = i < H.count - 1
                     let k = Double(a.path.count - 1)
+                    let from = min(a.t, f.seconds), n = max(1, Int(((a.t - from) / BallShot.arcStep).rounded(.up)))
+                    if a.t - from > 0.02 {
+                        rest = (0...n).map { q in
+                            let u = min(k, max(0, (from + (a.t - from) * Double(q) / Double(n)) / a.t * k)), i = min(a.path.count - 2, Int(u))
+                            let p: Vec = a.path[i], q: Vec = a.path[i + 1]
+                            return p + (q - p) * (u - Double(i))
+                        }
+                    }
                     ghost = [Spot2(f.end.x, f.end.y)] + a.path.enumerated().filter { Double($0.offset) * a.t / k > f.seconds }.map { Spot2($0.element.x, $0.element.y) }
                 }
             }
-            if let l = land, l.y * h.who.side > 0 || abs(l.x) > rules.halfW + 12 || abs(l.y) > rules.halfL + 16 { land = nil; ghost = []; aimed = false }
+            if let l = land, l.y * h.who.side > 0 || abs(l.x) > rules.halfW + 12 || abs(l.y) > rules.halfL + 16 { land = nil; ghost = []; rest = []; aimed = false }
             let steps = ok ? max(3, Int((f!.seconds * 15).rounded())) : 0
             let path = ok ? (0...steps).map { k -> Spot2 in let p = f!.at(f!.seconds * Double(k) / Double(steps)); return Spot2(p.x, p.y) } : []
+            let arc = ok ? (0...max(1, Int((f!.seconds / BallShot.arcStep).rounded()))).map { f!.at(min(f!.seconds, Double($0) * BallShot.arcStep)) } : []
+            let people = Seat.allCases.flatMap { s -> [Double] in
+                at(s, h.t).map { [Double(s.rawValue), ($0.x * 10).rounded() / 10, ($0.y * 10).rounded() / 10] } ?? []
+            }
             let mph = ok && (m?.mph ?? 99) < 25 ? f!.mph : nil
             let number = serve ? i + 1 : i + 2
             return BallShot(rally: rallies, number: number, date: Date(), t: h.t, near: h.who.isNear,
                             kind: name(number, at: start ?? at(h.who, h.t).map { Vec($0.x, $0.y, 2.6) }, mph: mph, flight: ok ? f : nil, incoming: inn, land: land),
                             from: start.map { Spot2($0.x, $0.y) }, height: start?.z, land: land, aimed: aimed, margin: margin,
                             call: land.map { rules.call($0, margin: margin) }, mph: mph, mphMargin: mph == nil ? nil : max(1, (m?.mph ?? 0) * 2),
-                            path: path, ghost: ghost)
+                            path: path, ghost: ghost, arc: arc.isEmpty ? nil : BallShot.pack(arc), rest: rest.isEmpty ? nil : BallShot.pack(rest), people: people)
         }
         onRally(shots)
     }

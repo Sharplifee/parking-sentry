@@ -12,6 +12,26 @@ enum HeatRamp {
         let c = rgb(v)
         return Color(red: c[0] / 255, green: c[1] / 255, blue: c[2] / 255)
     }
+
+    /// The heat as a small picture, for the canvas or the 3D floor to smooth.
+    /// Nothing is drawn on the side of the net the ball can't be on, and the edge
+    /// fades out. With `speeds`, the color is how fast and the strength how many.
+    static func picture(_ F: BallMap.Field, far: Bool, speeds: (Double, Double)? = nil) -> CGImage? {
+        guard F.top > 0 else { return nil }
+        var px = [UInt8](repeating: 0, count: F.cols * F.rows * 4)
+        for j in 0..<F.rows { for i in 0..<F.cols where (F.centre(i, j).y > 0) == far {
+            let o = j * F.cols + i, h = F.heat[o] / F.top
+            let v = speeds.map { (F.mph[o] - $0.0) / max(1, $0.1 - $0.0) } ?? pow(h, 0.75)
+            let edge = min(1, Double(min(i, F.cols - 1 - i)) / 5 + 0.1) * min(1, Double(min(j, F.rows - 1 - j)) / 5 + 0.1)
+            let a = min(1, max(0, h - (speeds != nil ? 0.05 : 0.03)) * (speeds != nil ? 9 : 5)) * edge, c = rgb(v), k = ((F.rows - 1 - j) * F.cols + i) * 4
+            for q in 0..<3 { px[k + q] = UInt8(min(255, c[q] * a)) }
+            px[k + 3] = UInt8(255 * a)
+        } }
+        guard let data = CGDataProvider(data: Data(px) as CFData) else { return nil }
+        return CGImage(width: F.cols, height: F.rows, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: F.cols * 4,
+                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
     static let bar = LinearGradient(stops: stops.map { .init(color: color($0.at), location: $0.at) }, startPoint: .leading, endPoint: .trailing)
 }
 
@@ -49,6 +69,9 @@ struct BallMapView: View {
     @State private var ball: UUID?
     @State private var from: Spot2?
     @State private var clearing = false
+    @State private var solid = false
+    /// The ball to open the 3D view on.
+    @State private var flown: UUID?
 
     init() {}
     /// Opens on a given view, for scripts/ball-check to photograph.
@@ -59,9 +82,12 @@ struct BallMapView: View {
         _bySpeed = State(initialValue: words.contains("speed"))
         showOne = words.contains("one")
         toBottom = words.contains("bottom")
+        _solid = State(initialValue: words.contains("3d"))
+        self.words = words
     }
     private var showOne = false
     private var toBottom = false
+    private var words: [String] = []
 
     private var sport: CourtSport {
         chosen ?? court.playing ?? (CourtSport.allCases.max { (book.rallies[$0]?.count ?? 0) < (book.rallies[$1]?.count ?? 0) } ?? .pickleball)
@@ -71,11 +97,18 @@ struct BallMapView: View {
         let map = BallMap(sport), all = BallMap.balls(book.rallies[sport] ?? [])
         NavigationStack {
             Group {
-                if all.isEmpty { empty } else { content(map, all) }
+                if all.isEmpty { empty }
+                else if solid { Rally3DView(sport: sport, rallies: book.rallies[sport] ?? [], start: flown, words: words) }
+                else { content(map, all) }
             }
             .navigationTitle("Ball map")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Picker("Show as", selection: $solid) { Text("Map").tag(false); Text("3D").tag(true) }
+                        .pickerStyle(.segmented).frame(width: 150)
+                        .onChange(of: solid) { _, on in if !on { flown = nil } }
+                }
                 ToolbarItem(placement: .topBarLeading) {
                     if !all.isEmpty { Button("Clear") { clearing = true } }
                 }
@@ -180,25 +213,10 @@ struct BallMapView: View {
         B.map { mode == .back ? ($0.reply?.path ?? []) : $0.path }.filter { $0.count > 2 }
     }
 
-    /// The heat as a small picture, which the canvas then smooths. Nothing is drawn
-    /// on the side of the net the ball can't be on, and the edge fades out.
     private func image(_ map: BallMap, _ P: [BallMap.Point], _ next: BallMap.Forecast?, _ range: (Double, Double)) -> CGImage? {
-        let speed = bySpeed && mode != .next, far = mode == .land || mode == .met || mode == .next
+        let speed = bySpeed && mode != .next
         let F = map.field(mode == .next ? (next?.points ?? []) : (speed ? P.filter { $0.mph != nil } : P))
-        guard F.top > 0 else { return nil }
-        var px = [UInt8](repeating: 0, count: F.cols * F.rows * 4)
-        for j in 0..<F.rows { for i in 0..<F.cols where (F.centre(i, j).y > 0) == far {
-            let o = j * F.cols + i, h = F.heat[o] / F.top
-            let v = speed ? (F.mph[o] - range.0) / max(1, range.1 - range.0) : pow(h, 0.75)
-            let edge = min(1, Double(min(i, F.cols - 1 - i)) / 5 + 0.1) * min(1, Double(min(j, F.rows - 1 - j)) / 5 + 0.1)
-            let a = min(1, max(0, h - (speed ? 0.05 : 0.03)) * (speed ? 9 : 5)) * edge, c = HeatRamp.rgb(v), k = ((F.rows - 1 - j) * F.cols + i) * 4
-            for q in 0..<3 { px[k + q] = UInt8(min(255, c[q] * a)) }
-            px[k + 3] = UInt8(255 * a)
-        } }
-        guard let data = CGDataProvider(data: Data(px) as CFData) else { return nil }
-        return CGImage(width: F.cols, height: F.rows, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: F.cols * 4,
-                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                       provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        return HeatRamp.picture(F, far: mode == .land || mode == .met || mode == .next, speeds: speed ? range : nil)
     }
 
     private func tap(_ p: Spot2, _ P: [BallMap.Point], _ map: BallMap) {
@@ -304,6 +322,7 @@ struct BallMapView: View {
                 fact("Came back", (r.mph.map { String(format: "at %.0f mph", $0) } ?? "speed not seen") + (r.land.map { ", \(r.aimed ? "heading" : "landing") \(map.place($0))" } ?? ""))
             }
             HStack(spacing: 8) {
+                if book.rallies[sport]?.joined().first(where: { $0.id == b.id })?.arc != nil { chip("See in 3D", false) { flown = b.id; solid = true } }
                 chip("Before", false) { step(-1) }
                 chip("After", false) { step(1) }
                 chip("Show all", false) { ball = nil }

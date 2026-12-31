@@ -1,6 +1,6 @@
 // Runs the app's own ball code over made-up rallies whose answers are known, and
 // over real footage when a folder from clip.py is given.
-//   swiftc -O Sources/MotionSentry/{CourtFitter,BallFlight,BallPath,RallyReader,BallMap}.swift scripts/ball-test/main.swift -o /tmp/bt && /tmp/bt [clip folder]
+//   swiftc -O Sources/MotionSentry/{CourtFitter,BallFlight,BallPath,RallyReader,BallMap,BallArc}.swift scripts/ball-test/main.swift -o /tmp/bt && /tmp/bt [clip folder]
 import Foundation
 
 struct Dice { var s: UInt64
@@ -77,7 +77,7 @@ func mid(_ a: [Double], _ q: Double = 0.5) -> Double { let s = a.sorted(); retur
 
 for sport in CourtSport.allCases {
     for (noise, sound) in [(1.0, true), (1.8, false)] {
-        var d = Dice(s: 42), found = 0, all = 0, extra = 0, offs: [Double] = [], aims: [Double] = [], mph: [Double] = [], inside = 0, landed = 0, wrong = 0, calls = 0, rallies = 0, seen = 0, head: [Double] = [], headWrong = 0, headCalls = 0, slow = 0.0
+        var d = Dice(s: 42), found = 0, all = 0, extra = 0, offs: [Double] = [], aims: [Double] = [], mph: [Double] = [], inside = 0, landed = 0, wrong = 0, calls = 0, rallies = 0, seen = 0, head: [Double] = [], headWrong = 0, headCalls = 0, slow = 0.0, off3: [Double] = [], high: [Double] = [], net: [Double] = [], top: [Double] = []
         let fit = sport == .tennis ? camera(.tennis, back: 24, up: 14, focal: 900) : camera(.pickleball, back: 16, up: 10, focal: 850), cam = CourtCamera(fit, width: 960, height: 540)!, r = BallRules.of(sport)
         for _ in 0..<30 {
             let T = rally(sport, &d, shots: 5 + Int(d.u() * 6)); if T.count < 4 { continue }; rallies += 1
@@ -113,6 +113,10 @@ for sport in CourtSport.allCases {
                 guard let k = got.indices.filter({ !used.contains($0) && got[$0].near == h.near && abs(got[$0].t - h.t) < 0.09 }).min(by: { abs(got[$0].t - h.t) < abs(got[$1].t - h.t) }) else { continue }
                 used.insert(k); found += 1; let g = got[k]
                 if let m = g.mph { mph.append(abs(m - h.v.length * 0.681818)) }
+                let way = fly[T.firstIndex { $0.t == h.t }!], arc = g.flight   // the whole arc against the real one, moment by moment
+                for (k, p) in arc.enumerated() where Double(k) / 30 + g.t < h.until { let q = way.pos(Double(k) / 30 + g.t - h.t); off3.append((p - q).length); high.append(abs(p.z - q.z)) }
+                if arc.count > 3 { let n = Int((h.until - h.t) * 240), real = (0...n).map { way.pos(Double($0) / 240) }; top.append(abs(real.map(\.z).max()! - g.peak!))
+                    if let gap = g.netGap(r), let c = zip(real, real.dropFirst()).first(where: { $0.y * $1.y <= 0 })?.0 { net.append(abs(gap - (c.z - r.radius - r.netHeight(c.x)))) } }
                 if let l = g.land { let e = l.distance(h.land); landed += 1; if e <= g.margin { inside += 1 }; if g.aimed { aims.append(e) } else { offs.append(e) }; if g.call != .close { calls += 1; if g.call == .out { wrong += 1 } } }
             }
             extra += got.count - used.count
@@ -121,6 +125,8 @@ for sport in CourtSport.allCases {
         print("\(sport.title), \(sound ? "with sound" : "no sound, shakier picture"): \(rallies) rallies, \(all) hits")
         print("    hits found \(found) of \(all), extra \(extra); seen landing within \(String(format: "%.1f", mid(offs))) ft (9 in 10: \(String(format: "%.1f", mid(offs, 0.9)))), targets \(String(format: "%.1f", mid(aims))) ft (\(String(format: "%.1f", mid(aims, 0.9)))), n \(offs.count)+\(aims.count); speed off by \(String(format: "%.1f", mid(mph))) mph (\(String(format: "%.1f", mid(mph, 0.9)))); inside margin \(inside)/\(landed); called \(calls), wrong \(wrong); live \(seen) said, \(String(format: "%.1f", mid(head))) ft, wrong \(headWrong)/\(headCalls); slowest think \(Int(slow * 1000)) ms")
         check(Double(found) > (sound ? 0.85 : 0.7) * Double(all), "finds the hits"); check(Double(extra) < (sound ? 0.1 : 0.4) * Double(all), "few made-up hits")   // a silent, shaky picture is much weaker, and these bars say how much
+        print(String(format: "    in 3D: ball within %.1f ft of the truth (9 in 10: %.1f), height %.1f ft (%.1f), highest point %.1f ft (%.1f), over the net %.1f ft (%.1f)", mid(off3), mid(off3, 0.9), mid(high), mid(high, 0.9), mid(top), mid(top, 0.9), mid(net), mid(net, 0.9)))
+        check(mid(off3) < 1.5 && mid(high) < 0.6, "the arc in 3D")
         check(mid(offs) < 1.6, "landings"); check(mid(aims) < 3, "targets"); check(mid(mph) < 4, "speed"); check(Double(inside) > (sound ? 0.8 : 0.7) * Double(landed), "margins are honest"); check(Double(wrong) < 0.04 * Double(max(1, calls)), "in or out")
     }
 }
@@ -136,6 +142,14 @@ for (sport, R) in kept {   // the map built from those rallies
 }
 if let k = CommandLine.arguments.firstIndex(of: "-save") {   // for the picture check
     for (sport, R) in kept { try! JSONEncoder().encode(R).write(to: URL(fileURLWithPath: CommandLine.arguments[k + 1] + "/balls-\(sport.rawValue).json")) }
+}
+for (sport, R) in kept {   // the 3D replay
+    var jump = 0.0, holes = 0, ticks = 0, stood = 0
+    for rally in R { guard let p = RallyReplay(rally) else { continue }
+        var last: Vec?, t = 0.0
+        while t < p.length { let b = p.ball(at: t); ticks += 1; if let b { if let l = last { jump = max(jump, (b - l).length) } } else { holes += 1 }; if p.people(at: t).count == (sport == .tennis ? 2 : 4) { stood += 1 }; last = b; t += 1.0 / 60 } }
+    print(String(format: "%@ replay: biggest jump between pictures %.1f ft, ball missing %d%% of the time, everyone placed %d%%", sport.title as NSString, jump, holes * 100 / max(1, ticks), stood * 100 / max(1, ticks)))
+    check(jump < (sport == .tennis ? 6 : 4), "the ball never teleports"); check(holes * 10 < ticks, "few gaps")
 }
 let W = 64, H = 40; var heat = [Float](repeating: 0, count: W * H)   // the blob reader
 for (cx, cy, a) in [(20.3, 11.6, 0.9), (50.0, 30.0, 0.5)] { for y in 0..<H { for x in 0..<W { heat[y * W + x] += Float(a * exp(-(pow(Double(x) - cx, 2) + pow(Double(y) - cy, 2)) / 4)) } } }
