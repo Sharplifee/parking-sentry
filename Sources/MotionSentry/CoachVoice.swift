@@ -56,9 +56,11 @@ final class CoachVoice: NSObject, ObservableObject, AVAudioPlayerDelegate, @prec
         if let d = ready[w] { play(d, w); return }
         var settled = false
         make(w) { [weak self] d in
-            guard let self, self.turn == mine, !settled else { return }
+            guard let self else { return }
+            if let d { self.ready[w] = d }      // too late for this time, but there for the next
+            guard self.turn == mine, !settled else { return }
             settled = true
-            if let d { self.ready[w] = d; self.play(d, w) } else { self.speakPlainly(w) }
+            if let d { self.play(d, w) } else { self.speakPlainly(w) }
         }
         // Never stay silent because the louder version didn't arrive.
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in

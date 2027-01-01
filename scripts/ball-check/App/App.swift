@@ -77,8 +77,8 @@ struct VoiceCheck: View {
             let t0 = Date(); var lines = 0
             voice.onSpeak = { lines += 1; print("VOICE \(String(format: "%.2f", Date().timeIntervalSince(t0))) \($0)") }
             voice.prepare(["3", "2", "1"])
-            voice.say(SetupScript.placing(.behind)); voice.say("3"); voice.say("2"); voice.say("1")
-            while !voice.quiet, Date().timeIntervalSince(t0) < 30 { try? await Task.sleep(nanoseconds: 50_000_000) }
+            voice.say(SetupScript.placing(.behind)); voice.say("3"); voice.say("2"); voice.say("1"); voice.say(FramingFix.tiltUp.spoken); voice.say(SetupScript.placing(.behind)); voice.say(SetupScript.placing(.facing))
+            while !voice.quiet, Date().timeIntervalSince(t0) < 90 { try? await Task.sleep(nanoseconds: 50_000_000) }
             print("VOICE end \(String(format: "%.2f", Date().timeIntervalSince(t0))) lines \(lines) quiet \(voice.quiet)")
             fflush(stdout); exit(0)
         }
