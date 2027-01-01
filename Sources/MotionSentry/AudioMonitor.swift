@@ -48,6 +48,12 @@ final class AudioMonitor: @unchecked Sendable {
     /// How far above the learned ambient level counts as an event.
     var transientMarginDB: Float = 14
 
+    /// Every buffer, for a recording that wants the sound too. Set before `start`.
+    var onBuffer: ((AVAudioPCMBuffer, AVAudioTime) -> Void)?
+    /// False when the system stopped the microphone underneath us, as it does when
+    /// headphones connect or a call comes in.
+    var alive: Bool { engine.isRunning }
+
     var isRunning: Bool { lifecycle.withLock { running } }
     /// A start is in flight. Without this the per-frame caller in
     /// DetectionEngine.runLayers queues a fresh attempt on every single frame
@@ -134,6 +140,7 @@ final class AudioMonitor: @unchecked Sendable {
             // Each layer opening its own tap on the input node is not allowed by
             // AVAudioEngine anyway, and would fight this one for the session.
             LayerRegistry.shared.runAudio(buffer: buffer, at: when)
+            self?.onBuffer?(buffer, when)
         }
         engine.prepare()
         do {

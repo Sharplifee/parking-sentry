@@ -576,10 +576,33 @@ final class LayerRegistry: ObservableObject {
                 self.feed.removeAll { $0.layer == id }
             }
         }
-        UserDefaults.standard.set(Array(ids), forKey: defaultsKey)
+        // On loan to tennis, the saved list stays the security one, so even a
+        // crash in the middle of a match comes back to the right layers.
+        if lent == nil { UserDefaults.standard.set(Array(ids), forKey: defaultsKey) }
         DispatchQueue.main.async { self.activeIDs = ids }
         EventLog.action("layer.toggle", ["layer": id, "on": on])
     }
+
+    /// The layers that were on before tennis borrowed the board.
+    private var lent: Set<String>?
+
+    /// Swaps in exactly these layers without forgetting the ones that were on.
+    func lend(_ ids: [String]) {
+        if lent == nil { lent = liveActiveSnapshot }
+        show(Set(ids))
+    }
+    /// Puts back exactly what was on.
+    func giveBack() {
+        guard let before = lent else { return }
+        show(before)
+        lent = nil
+    }
+    private func show(_ want: Set<String>) {
+        let on = liveActiveSnapshot
+        for id in on.subtracting(want) { setActive(id, false) }
+        for l in all where want.contains(l.id) && !on.contains(l.id) { setActive(l.id, true) }
+    }
+    var sportIDs: [String] { all.filter { $0.group.isSports }.map(\.id) }
 
     func toggle(_ id: String) { setActive(id, !isActive(id)) }
 

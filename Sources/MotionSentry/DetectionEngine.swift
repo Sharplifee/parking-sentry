@@ -205,6 +205,7 @@ final class DetectionEngine: NSObject, ObservableObject {
     /// simply black until you tap Arm, which reads as a broken app and gives you
     /// no way to frame the shot before starting.
     func startPreview() {
+        guard !parked else { return }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             reallyStartPreview()
@@ -228,7 +229,7 @@ final class DetectionEngine: NSObject, ObservableObject {
 
     private func reallyStartPreview() {
         sessionQueue.async { [weak self] in
-            guard let self else { return }
+            guard let self, !self.parked else { return }
             guard !self.session.isRunning else { return }
             if self.session.inputs.isEmpty { self.configure() }
             // Starting a session with no inputs yields a black rectangle and no
@@ -245,7 +246,56 @@ final class DetectionEngine: NSObject, ObservableObject {
         }
     }
 
+    // MARK: Making way for tennis
+
+    /// Tennis mode has the camera. Nothing here may touch it until `unpark`.
+    private(set) var parked = false
+    private var watchAgain = false
+    /// Opens the outside camera that's in use, if one is.
+    private var reopenFeed: ((DetectionEngine) -> Void)?
+
+    /// Lets go of the camera and microphone without changing one setting. Called
+    /// on main; `done` runs on main once the camera is free.
+    func park(then done: @escaping () -> Void) {
+        guard !parked else { done(); return }
+        watchAgain = isRunning
+        let feed = externalFeed == nil ? nil : reopenFeed
+        if isRunning { stop() }
+        if externalFeed != nil { stopExternalFeed(restoringCamera: false) }
+        reopenFeed = feed
+        parked = true
+        EventLog.action("engine.park", ["watching": watchAgain, "outsideCamera": feed != nil])
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            self.audio.stop()
+            if self.session.isRunning { self.session.stopRunning() }
+            for i in self.session.inputs { self.session.removeInput(i) }
+            for o in self.session.outputs { self.session.removeOutput(o) }
+            self.synchronizer = nil
+            self.device = nil
+            DispatchQueue.main.async {
+                self.previewLive = false
+                self.overlays = []
+                done()
+            }
+        }
+    }
+
+    /// Takes the camera back, set up from the same settings as before, and goes
+    /// back to watching if it was watching.
+    func unpark() {
+        guard parked else { return }
+        parked = false
+        EventLog.action("engine.unpark", ["watching": watchAgain, "outsideCamera": reopenFeed != nil])
+        if let reopenFeed { reopenFeed(self) } else { startPreview() }
+        if watchAgain { start() }
+        watchAgain = false
+    }
+
     func start() {
+        // Asked to watch, from another device, in the middle of tennis: it starts
+        // the moment tennis ends.
+        guard !parked else { watchAgain = true; return }
         sessionQueue.async { [weak self] in
             guard let self else { return }
             if self.session.inputs.isEmpty { self.configure() }
@@ -274,6 +324,7 @@ final class DetectionEngine: NSObject, ObservableObject {
     }
 
     func stop() {
+        guard !parked else { watchAgain = false; return }
         sessionQueue.async { [weak self] in
             guard let self else { return }
             // Leave the capture session running so the preview stays up; only
@@ -480,6 +531,7 @@ final class DetectionEngine: NSObject, ObservableObject {
     }
 
     private func performFlip() {
+        guard !parked else { return }   // the choice is kept and used when the camera comes back
         sessionQueue.async { [weak self] in
             guard let self else { return }
             self.session.beginConfiguration()
@@ -687,17 +739,20 @@ final class DetectionEngine: NSObject, ObservableObject {
             }
             return
         }
+        reopenFeed = { $0.useExternalFeed(url: url) }
         use(feed: feed)
     }
 
     /// Runs this device's layers on a paired device's camera instead of its own.
     func usePeerFeed(peer: MCPeerID) {
+        reopenFeed = { $0.usePeerFeed(peer: peer) }
         use(feed: PeerFeed(peer: peer))
     }
 
     /// Every outside source arrives here, so there is one place that stops the
     /// camera, swaps the preview over and starts the feed.
     func use(feed: ExternalFeed) {
+        guard !parked else { return }
         stopExternalFeed(restoringCamera: false)
 
         feed.onFrame = { [weak self] buffer, time in

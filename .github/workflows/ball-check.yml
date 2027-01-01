@@ -19,6 +19,11 @@ jobs:
           cd Sources/MotionSentry
           swiftc -O CourtFitter.swift BallFlight.swift BallPath.swift RallyReader.swift BallMap.swift BallArc.swift ../../scripts/ball-test/main.swift -o /tmp/bt
           /tmp/bt -save ../../scripts/ball-check/App
+      - name: Tennis setup, played through
+        if: always()
+        run: |
+          cd Sources/MotionSentry
+          swiftc -O TennisRules.swift SetupScript.swift ../../scripts/tennis-test/main.swift -o /tmp/tt && /tmp/tt
       - name: Ball model
         if: always()
         run: |
@@ -44,6 +49,7 @@ jobs:
           mkdir -p /tmp/shots
           shot() { xcrun simctl terminate $D com.connor.BallCheck 2>/dev/null || true; xcrun simctl launch $D com.connor.BallCheck "${@:2}"; sleep 6; xcrun simctl io $D screenshot /tmp/shots/$1.png; }
           shot land pickleball; shot tennis tennis; shot next pickleball next; shot drive pickleball drive paths; shot one pickleball one; shot speed pickleball speed; shot bottom pickleball bottom; shot empty empty; shot d3 pickleball 3d freeze; shot d3side pickleball 3d freeze side; shot d3tennis tennis 3d freeze; shot d3behind tennis 3d freeze behind; shot d3every pickleball 3d every; shot d3everyside tennis 3d every side; shot d3above pickleball 3d freeze above; shot d3live pickleball 3d
+          shot t-home setup home; shot t-ready setup home ready; shot t-height setup height; shot t-place setup place; shot t-place2 setup place facing; shot t-fix setup check fix; shot t-stuck setup check stuck warn; shot t-good setup check; shot t-count setup count; shot t-record setup record; shot t-paused setup record paused; shot t-done setup done; shot t-l-home setup home ready land; shot t-l-place setup place land; shot t-l-fix setup check fix land; shot t-l-count setup count land; shot t-l-record setup record land; shot t-l-done setup done land; shot t-l-stuck setup check stuck warn land; shot t-l-height setup height land
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: shots, path: /tmp/shots }

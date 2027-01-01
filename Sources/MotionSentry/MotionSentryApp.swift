@@ -29,6 +29,8 @@ struct MotionSentryApp: App {
                     // model, so flipping a layer on produces output within a
                     // frame rather than after a model load.
                     LayerCatalog.buildAndRegister()
+                    // Setup clips the wall analysis hasn't seen yet, once it exists.
+                    ClipAnalysis.runWaiting()
                     // Findable and streaming from launch: gating this on "armed"
                     // is why two paired devices saw each other but no picture.
                     PeerMesh.shared.start()

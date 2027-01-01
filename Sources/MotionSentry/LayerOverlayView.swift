@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import CoreGraphics
 
@@ -24,6 +25,8 @@ import CoreGraphics
 struct LayerOverlayView: View {
     @EnvironmentObject var engine: DetectionEngine
     @ObservedObject var registry = LayerRegistry.shared
+    /// Draw over this picture instead of the security camera's.
+    var over: AVCaptureVideoPreviewLayer?
 
     /// Above this many labels the overlay stops being information and starts being
     /// texture, so the lowest-priority ones are dropped and the count is shown.
@@ -67,6 +70,10 @@ struct LayerOverlayView: View {
     /// The on-screen rectangle the video actually occupies. Falls back to the whole
     /// view before the preview layer exists.
     private func videoRect(in size: CGSize) -> CGRect {
+        if let over {
+            let r = over.layerRectConverted(fromMetadataOutputRect: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return r.width > 1 && r.height > 1 ? r : CGRect(origin: .zero, size: size)
+        }
         if let r = engine.layerRect(fromVisionRect: CGRect(x: 0, y: 0, width: 1, height: 1)),
            r.width > 1, r.height > 1 {
             return r

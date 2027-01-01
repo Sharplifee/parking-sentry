@@ -14,6 +14,7 @@ struct ContentView: View {
     @State private var showWall = false
     @State private var showSource = false
     @State private var showBallMap = false
+    @State private var showTennis = false
     @ObservedObject private var remote = RemoteControl.shared
     @ObservedObject private var power = PowerManager.shared
     @State private var pinchStart: CGFloat = 1
@@ -144,6 +145,9 @@ struct ContentView: View {
             MeshView().environmentObject(engine)
         }
         .fullScreenCover(isPresented: $showWall) { VideoWallView() }
+        .fullScreenCover(isPresented: $showTennis) {
+            TennisView().environmentObject(engine).environmentObject(settings)
+        }
         .sheet(isPresented: $showClips) { ClipLibraryView().environmentObject(engine) }
         .sheet(isPresented: $showSource) {
             FeedPickerView()
@@ -240,7 +244,8 @@ struct ContentView: View {
                  onStealth: { enterStealth() },
                  onWall: { showWall = true },
                  onSource: { showSource = true },
-                 onBallMap: { showBallMap = true })
+                 onBallMap: { showBallMap = true },
+                 onTennis: { showTennis = true })
             .environmentObject(engine)
             .environmentObject(settings)
     }

@@ -20,5 +20,47 @@ final class SportCourt: ObservableObject {
             if !ProcessInfo.processInfo.arguments.contains("empty"), let from = Bundle.main.url(forResource: "balls-\(s.rawValue)", withExtension: "json") { try? FileManager.default.copyItem(at: from, to: to) }
         }
     }
-    var body: some Scene { WindowGroup { BallMapView(start: ProcessInfo.processInfo.arguments).preferredColorScheme(.dark) } }
+    var body: some Scene { WindowGroup {
+        let words = ProcessInfo.processInfo.arguments
+        if let i = words.firstIndex(of: "setup") {
+            GeometryReader { g in
+                let land = words.contains("land")
+                SetupPicture(words: Array(words[(i + 1)...]))
+                    .frame(width: land ? g.size.height : g.size.width, height: land ? g.size.width : g.size.height)
+                    .rotationEffect(.degrees(land ? 90 : 0)).position(x: g.size.width / 2, y: g.size.height / 2)
+            }.preferredColorScheme(.dark)
+        }
+        else { BallMapView(start: words).preferredColorScheme(.dark) }
+    } }
+}
+
+// The setup screens, with a drawn stand-in for the camera's picture.
+struct TennisCamera { struct Chosen: Codable, Equatable { var fps = 60.0; var words = "1080p at 60, 1x lens, shutter 1/1000" } }
+struct TennisClip: Identifiable {
+    var id = UUID(), angle: SetupAngle?, date = Date(), heightInches: Int? = 73, seconds = 120.0, inCameraRoll = true
+    var title: String { angle!.title }
+    var urls: [URL] { [URL(fileURLWithPath: "/tmp/\(title).mov")] }
+    static let day = { let d = DateFormatter(); d.dateFormat = "MMM d yyyy, h:mm a"; return d }()
+}
+struct SetupPicture: View {
+    let words: [String]
+    @State private var tape = true
+    var body: some View {
+        let has = { (w: String) in words.contains(w) }, a: SetupAngle = has("facing") ? .facing : .behind
+        if has("home") { TennisHome(setupDone: has("ready"), watching: true, clips: has("ready") ? 2 : 0, close: {}, practice: {}, match: {}, practiceMenu: {}, openClips: {}) }
+        else {
+            SetupView(look: look(a, has), tape: $tape, press: { _ in }, heightDone: { _ in }, leave: {}, hit: {}, clearWarning: {}) {
+                ZStack { LinearGradient(colors: [.cyan.opacity(0.5), .green.opacity(0.35), .teal.opacity(0.4)], startPoint: .top, endPoint: .bottom); Image(systemName: "figure.tennis").font(.system(size: 130)).foregroundStyle(.black.opacity(0.5)) }
+            }
+        }
+    }
+    private func look(_ a: SetupAngle, _ has: (String) -> Bool) -> SetupLook {
+        var l = SetupLook(stage: .place, angle: a)
+        for s in ["height", "place", "check", "count", "record", "done"] where has(s) { l.stage = SetupScript.Stage(rawValue: s)! }
+        if has("fix") { l.fix = .tiltUp }; if has("stuck") { l.fix = .straighten; l.canStartAnyway = true }
+        l.paused = has("paused"); l.counted = 3; if l.stage == .record { l.elapsed = 47 }
+        if has("warn") { l.warning = "The battery is at 9 percent. Plug in if you can." }
+        if l.stage == .done { l.clips = [TennisClip(angle: .behind), TennisClip(angle: .facing)] }
+        return l
+    }
 }

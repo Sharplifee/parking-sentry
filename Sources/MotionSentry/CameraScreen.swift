@@ -189,11 +189,14 @@ struct ToolRail: View {
     let onWall: () -> Void
     let onSource: () -> Void
     let onBallMap: () -> Void
+    let onTennis: () -> Void
     @State private var showDraw = false
 
     var body: some View {
         SentryGlassGroup(spacing: 8) {
         VStack(spacing: 8) {
+            SentryToolButton(icon: "tennis.racket", label: "Tennis", action: onTennis)
+
             SentryToolButton(icon: engine.usingFrontCamera
                              ? "arrow.triangle.2.circlepath.camera.fill"
                              : "arrow.triangle.2.circlepath.camera",
