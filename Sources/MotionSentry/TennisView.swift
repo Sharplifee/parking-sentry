@@ -80,7 +80,6 @@ struct TennisView: View {
                     if session.kind == .practice { SentryToolButton(icon: "ellipsis", label: "Practice menu") { menu = true } }
                 }
                 if let w = session.warning { TennisWarning(text: w) { session.warning = nil } }
-                CameraTrouble(camera: session.camera)
                 Spacer()
                 LiveReadout()
             }
@@ -99,11 +98,6 @@ private struct LiveClock: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 9).sentryGlass(Capsule())
     }
-}
-
-private struct CameraTrouble: View {
-    @ObservedObject var camera: TennisCamera
-    var body: some View { if let p = camera.problem { TennisWarning(text: p) { camera.comeBack() } } }
 }
 
 /// What the layers are reading right now, along the bottom.

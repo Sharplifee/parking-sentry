@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import CoreMotion
 import SwiftUI
 import Vision
@@ -32,6 +33,7 @@ final class TennisSession: ObservableObject {
     private var lens = LensRule()
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
+    private var trouble: AnyCancellable?
     private var open = false, onCall = false, inBackground = false
     private var lastSpace = Date.distantPast
 
@@ -60,6 +62,7 @@ final class TennisSession: ObservableObject {
             guard let self, self.openParts > 0, self.recorder.seconds > 0 else { return }
             self.said.append(.init(at: self.partStart + self.recorder.seconds, words: w))
         }
+        trouble = camera.$problem.compactMap { $0 }.receive(on: DispatchQueue.main).sink { [weak self] p in self?.warning = p }
         mic.onBuffer = { [recorder, camera] b, t in recorder.add(b, at: t, clock: camera.clock) }
     }
 

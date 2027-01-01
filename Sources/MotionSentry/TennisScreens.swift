@@ -66,7 +66,7 @@ struct TennisHome: View {
                 let cards = Group {
                     card("Practice", setupDone ? "Hit against a wall" : halfDone ? "Setup picks up where it stopped" : "Starts with a 5-minute setup, just once",
                          "figure.tennis", main: true, menu: setupDone ? practiceMenu : nil, practice)
-                    card("Match", "Play on a court", "sportscourt", main: false, menu: nil, match)
+                    card("Match", "Play on a court", "tennisball", main: false, menu: nil, match)
                 }
                 if wide { HStack(spacing: 14) { cards }.padding(.top, 18) } else { VStack(spacing: 14) { cards }.padding(.top, 28) }
                 Spacer(minLength: 12)
@@ -151,7 +151,7 @@ struct PlacementPicture: View {
             // What the phone sees.
             var view = Path()
             view.move(to: phone)
-            if angle == .behind { view.addLine(to: at(0.10, 0.13)); view.addLine(to: at(0.92, 0.13)) }
+            if angle == .behind { view.addLine(to: at(0.05, 0.47)); view.addLine(to: at(0.05, 0.13)); view.addLine(to: at(0.92, 0.13)) }
             else { view.addLine(to: at(0.02, 0.52)); view.addLine(to: at(0.42, 1.0)) }
             view.closeSubpath()
             c.fill(view, with: .linearGradient(Gradient(colors: [TennisStyle.ball.opacity(0.34), TennisStyle.ball.opacity(0.04)]),
@@ -337,20 +337,20 @@ struct SetupView<Camera: View>: View {
             }
             HStack(spacing: 10) {
                 small(look.paused ? "Resume" : "Pause", look.paused ? "play.fill" : "pause.fill", main: look.paused) { press(look.paused ? .resume : .pause) }
-                small("Redo This Clip", "arrow.counterclockwise") { press(.redo) }
+                small("Redo This Clip", "arrow.counterclockwise", snug: true) { press(.redo) }
                 small("Skip", "forward.end.fill") { press(.skip) }
             }
             .frame(maxWidth: 560)
         }
     }
 
-    private func small(_ title: String, _ icon: String, main: Bool = false, _ go: @escaping () -> Void) -> some View {
+    private func small(_ title: String, _ icon: String, main: Bool = false, snug: Bool = false, _ go: @escaping () -> Void) -> some View {
         Button(action: go) {
             HStack(spacing: 6) {
                 Image(systemName: icon).font(.system(size: 13, weight: .medium))
                 Text(title).font(.system(size: 15, weight: .medium)).lineLimit(1).minimumScaleFactor(0.75)
             }
-            .padding(.horizontal, 8).frame(maxWidth: .infinity).frame(height: 50)
+            .padding(.horizontal, snug ? 15 : 6).fixedSize(horizontal: snug, vertical: false).frame(maxWidth: .infinity).frame(height: 50)
             .foregroundStyle(main ? .black : .white)
             .background(main ? AnyShapeStyle(TennisStyle.ball) : AnyShapeStyle(.black.opacity(0.45)), in: Capsule())
             .overlay(Capsule().stroke(.white.opacity(main ? 0 : 0.18), lineWidth: 1))

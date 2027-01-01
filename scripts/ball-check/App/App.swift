@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 // Stand-ins for the parts of the app the map screen talks to.
@@ -22,6 +23,8 @@ final class SportCourt: ObservableObject {
     }
     var body: some Scene { WindowGroup {
         let words = ProcessInfo.processInfo.arguments
+        if words.contains("voice") { VoiceCheck() }
+        else
         if let i = words.firstIndex(of: "setup") {
             GeometryReader { g in
                 let land = words.contains("land")
@@ -62,5 +65,22 @@ struct SetupPicture: View {
         if has("warn") { l.warning = "The battery is at 9 percent. Plug in if you can." }
         if l.stage == .done { l.clips = [TennisClip(angle: .behind), TennisClip(angle: .facing)] }
         return l
+    }
+}
+
+/// Says the real lines and reports whether the loud version was the one played.
+struct VoiceCheck: View {
+    @StateObject private var voice = CoachVoice()
+    var body: some View {
+        HiddenVolume().task {
+            try? AVAudioSession.sharedInstance().setCategory(.playback); try? AVAudioSession.sharedInstance().setActive(true)
+            let t0 = Date(); var lines = 0
+            voice.onSpeak = { lines += 1; print("VOICE \(String(format: "%.2f", Date().timeIntervalSince(t0))) \($0)") }
+            voice.prepare(["3", "2", "1"])
+            voice.say(SetupScript.placing(.behind)); voice.say("3"); voice.say("2"); voice.say("1")
+            while !voice.quiet, Date().timeIntervalSince(t0) < 30 { try? await Task.sleep(nanoseconds: 50_000_000) }
+            print("VOICE end \(String(format: "%.2f", Date().timeIntervalSince(t0))) lines \(lines) quiet \(voice.quiet)")
+            fflush(stdout); exit(0)
+        }
     }
 }

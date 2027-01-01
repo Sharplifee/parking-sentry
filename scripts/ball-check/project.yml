@@ -10,4 +10,4 @@ targets:
     sources:
       - path: App
       - path: ../../Sources/MotionSentry
-        includes: [CourtFitter.swift, BallFlight.swift, BallPath.swift, RallyReader.swift, BallMap.swift, BallArc.swift, Court3D.swift, Rally3DView.swift, BallBook.swift, BallMapView.swift, Style.swift, TennisRules.swift, SetupScript.swift, TennisScreens.swift]
+        includes: [CourtFitter.swift, BallFlight.swift, BallPath.swift, RallyReader.swift, BallMap.swift, BallArc.swift, Court3D.swift, Rally3DView.swift, BallBook.swift, BallMapView.swift, Style.swift, TennisRules.swift, SetupScript.swift, TennisScreens.swift, CoachVoice.swift]
