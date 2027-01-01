@@ -10,6 +10,9 @@ final class TennisRecorder {
     private var job: Job?
     private var first: CMTime?, last: CMTime = .zero, ending = false
     private var written = 0, missed = 0
+    /// Pictures the encoder wasn't ready for yet. A moment's wait beats losing one.
+    private var waiting: [CMSampleBuffer] = []
+    private var newest = CMTime.negativeInfinity, soundEnd = CMTime.negativeInfinity
 
     private let lock = NSLock()
     private var _seconds = 0.0
@@ -35,6 +38,7 @@ final class TennisRecorder {
             self.close()
             self.job = new
             self.first = nil; self.ending = false; self.written = 0; self.missed = 0
+            self.waiting = []; self.newest = .negativeInfinity; self.soundEnd = .negativeInfinity
         }
     }
 
@@ -52,7 +56,10 @@ final class TennisRecorder {
                 self.writer?.startSession(atSourceTime: t)
                 self.first = t
             }
-            guard let first = self.first, let video = self.video, self.writer?.status == .writing else {
+            // A picture from before the last one would ruin the whole file.
+            guard t > self.newest else { return }
+            self.newest = t
+            guard let first = self.first, self.video != nil, self.writer?.status == .writing else {
                 if self.writer?.status == .failed { self.close() }
                 return
             }
@@ -61,11 +68,18 @@ final class TennisRecorder {
                 self.last = first + CMTime(seconds: limit, preferredTimescale: 90_000)
                 self.close(); return
             }
-            if video.isReadyForMoreMediaData {
-                if video.append(sample) { self.written += 1 }
-                self.last = t
-                self.lock.withLock { self._seconds = into }
-            } else { self.missed += 1 }
+            self.waiting.append(sample)
+            if self.waiting.count > 8 { self.waiting.removeFirst(); self.missed += 1 }
+            self.drain()
+            self.last = t
+            self.lock.withLock { self._seconds = into }
+        }
+    }
+
+    private func drain() {
+        while let s = waiting.first, let video, video.isReadyForMoreMediaData {
+            waiting.removeFirst()
+            if video.append(s) { written += 1 } else { missed += 1 }
         }
     }
 
@@ -74,11 +88,16 @@ final class TennisRecorder {
         guard time.isHostTimeValid else { return }
         let host = CMClockMakeHostTimeFromSystemUnits(time.hostTime)
         let t = clock.map { CMSyncConvertTime(host, from: CMClockGetHostTimeClock(), to: $0) } ?? host
-        guard let sample = TennisRecorder.sample(buffer, at: t) else { return }
         q.async {
             guard self.job != nil, !self.ending, let first = self.first, t >= first,
                   let sound = self.sound, self.writer?.status == .writing, sound.isReadyForMoreMediaData else { return }
-            sound.append(sample)
+            // The microphone's stamps wobble by a few thousandths. Pieces that
+            // follow on are laid end to end; a real gap stays a gap.
+            let wobble = (t - self.soundEnd).seconds
+            if wobble < -0.05 { return }
+            let at = abs(wobble) <= 0.05 ? self.soundEnd : t
+            guard let sample = TennisRecorder.sample(buffer, at: at) else { return }
+            if sound.append(sample) { self.soundEnd = at + CMTime(value: CMTimeValue(buffer.frameLength), timescale: CMTimeScale(buffer.format.sampleRate)) }
         }
     }
 
@@ -130,6 +149,9 @@ final class TennisRecorder {
         guard !ending, let j = job else { return }
         guard let w = writer, let first else { give(0); return }
         ending = true
+        // The encoder gets up to a fifth of a second to take the last few.
+        for _ in 0..<20 where !waiting.isEmpty && w.status == .writing { drain(); if !waiting.isEmpty { usleep(10_000) } }
+        missed += waiting.count; waiting = []
         let length = max(0, (last - first).seconds)
         let (wrote, lost) = (written, missed)
         let fail: (Error?) -> Void = { e in

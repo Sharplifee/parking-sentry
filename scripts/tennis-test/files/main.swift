@@ -11,6 +11,7 @@ enum EventLog {
 enum TennisCamera { struct Chosen: Codable, Equatable { var fps = 60.0; var words: String { "test" } } }
 
 setbuf(stdout, nil)
+let progress = CommandLine.arguments.contains("killed") ? URL(fileURLWithPath: "/tmp/killed-progress") : nil
 var bad = 0
 func check(_ n: String, _ ok: Bool, _ extra: String = "") { if !ok { bad += 1 }; print("\(ok ? "  ok" : "FAIL") \(n) \(extra)") }
 
@@ -26,12 +27,18 @@ func picture(_ n: Int) -> CVPixelBuffer {
     CVPixelBufferUnlockBaseAddress(p!, [])
     return p!
 }
+/// Only the newest feed plays, as there's only one camera.
+final class Turn { var n = 0 }
+let turn = Turn()
 /// Plays `seconds` of video and sound into the recorder, as fast as it takes them.
 func film(_ r: TennisRecorder, seconds: Double, from start: Double, rate: Double = 1) async {
     let clock = CMClockGetHostTimeClock(), format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
     var nextSound = start
+    turn.n += 1; let mine = turn.n
     for i in 0..<Int(seconds * 60) {
+        if turn.n != mine { return }
         let t = start + Double(i) / 60
+        if let u = progress { try? "\(i)".write(to: u, atomically: true, encoding: .utf8) }
         var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 60), presentationTimeStamp: CMTime(seconds: t, preferredTimescale: 600_000), decodeTimeStamp: .invalid)
         let p = picture(i); var f: CMVideoFormatDescription?, s: CMSampleBuffer?
         CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: p, formatDescriptionOut: &f)
@@ -108,9 +115,14 @@ Task { @MainActor in
     // Killed in the middle of filming: the file must still play.
     let k = TennisClips.newPart(.facing), p = Process()
     p.executableURL = URL(fileURLWithPath: CommandLine.arguments[0]); p.arguments = ["killed", k.path]; p.standardOutput = FileHandle.nullDevice
-    try! p.run(); try? await Task.sleep(nanoseconds: 9_000_000_000); kill(p.processIdentifier, SIGKILL); p.waitUntilExit()
+    try! p.run()
+    for _ in 0..<600 {   // until 8 seconds of film have gone in
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        if let n = try? String(contentsOfFile: "/tmp/killed-progress", encoding: .utf8), Int(n) ?? 0 >= 480 { break }
+    }
+    kill(p.processIdentifier, SIGKILL); p.waitUntilExit()
     let left = await TennisClips.secondsInParts(.facing)
-    check("a killed app keeps what it filmed", left > 3, String(format: "%.1f s kept of about 8", left))
+    check("a killed app keeps what it filmed", left >= 5, String(format: "%.1f s kept of about 8", left))
     TennisClips.dropParts(.facing)
     print(bad == 0 ? "recording: all passed" : "recording: FAIL \(bad)")
     exit(bad == 0 ? 0 : 1)

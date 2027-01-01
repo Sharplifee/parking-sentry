@@ -43,6 +43,7 @@ jobs:
           find /tmp/dd -name "BallFinder.mlmodelc" -maxdepth 8 | head -2
       - name: Pictures of the map
         if: always()
+        env: { NOTE: "${{ github.event.head_commit.message }}" }
         run: |
           cd scripts/ball-check
           xcodegen generate
@@ -52,9 +53,11 @@ jobs:
           xcodebuild -project BallCheck.xcodeproj -scheme BallCheck -destination "id=$D" -derivedDataPath /tmp/bc build 2>&1 | grep -E "error:|BUILD" | sort -u
           xcrun simctl install $D /tmp/bc/Build/Products/Debug-iphonesimulator/BallCheck.app
           mkdir -p /tmp/shots
-          xcrun simctl launch --console-pty $D com.connor.BallCheck voice 2>&1 | grep -E "VOICE|plain" || true
+          xcrun simctl launch --stdout=/tmp/voice.txt --stderr=/tmp/voice-err.txt $D com.connor.BallCheck voice; sleep 40
+          echo "--- voice"; cat /tmp/voice.txt; grep -iE "fatal|exception|error" /tmp/voice-err.txt | head -5 || true
           shot() { xcrun simctl terminate $D com.connor.BallCheck 2>/dev/null || true; xcrun simctl launch $D com.connor.BallCheck "${@:2}"; sleep 6; xcrun simctl io $D screenshot /tmp/shots/$1.png; }
-          shot land pickleball; shot tennis tennis; shot next pickleball next; shot drive pickleball drive paths; shot one pickleball one; shot speed pickleball speed; shot bottom pickleball bottom; shot empty empty; shot d3 pickleball 3d freeze; shot d3side pickleball 3d freeze side; shot d3tennis tennis 3d freeze; shot d3behind tennis 3d freeze behind; shot d3every pickleball 3d every; shot d3everyside tennis 3d every side; shot d3above pickleball 3d freeze above; shot d3live pickleball 3d
+          # [tennis] in the commit message leaves out the court and map pictures.
+          case "$NOTE" in *'[tennis]'*) ;; *) shot land pickleball; shot tennis tennis; shot next pickleball next; shot drive pickleball drive paths; shot one pickleball one; shot speed pickleball speed; shot bottom pickleball bottom; shot empty empty; shot d3 pickleball 3d freeze; shot d3side pickleball 3d freeze side; shot d3tennis tennis 3d freeze; shot d3behind tennis 3d freeze behind; shot d3every pickleball 3d every; shot d3everyside tennis 3d every side; shot d3above pickleball 3d freeze above; shot d3live pickleball 3d ;; esac
           shot t-home setup home; shot t-ready setup home ready; shot t-height setup height; shot t-place setup place; shot t-place2 setup place facing; shot t-fix setup check fix; shot t-stuck setup check stuck warn; shot t-good setup check; shot t-count setup count; shot t-record setup record; shot t-paused setup record paused; shot t-done setup done; shot t-l-home setup home ready land; shot t-l-place setup place land; shot t-l-fix setup check fix land; shot t-l-count setup count land; shot t-l-record setup record land; shot t-l-done setup done land; shot t-l-stuck setup check stuck warn land; shot t-l-height setup height land
       - uses: actions/upload-artifact@v4
         if: always()
