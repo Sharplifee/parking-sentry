@@ -426,6 +426,7 @@ final class TennisSession: ObservableObject {
             self.inBackground = true
             let task = UIApplication.shared.beginBackgroundTask()
             self.interrupted("left the app")
+            LoudVolume.shared.restore()      // full volume is for the court, not the next app
             self.afterClosing { UIApplication.shared.endBackgroundTask(task) }
         }
         on(UIApplication.didBecomeActiveNotification) { [weak self] _ in
@@ -435,6 +436,7 @@ final class TennisSession: ObservableObject {
             self.liveSince = Date()
             UIApplication.shared.isIdleTimerDisabled = true
             if self.place != .home { self.camera.comeBack() }
+            if self.place == .setup, self.script.stage != .done { LoudVolume.shared.raise() }
         }
     }
 

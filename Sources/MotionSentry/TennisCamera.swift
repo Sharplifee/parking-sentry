@@ -35,7 +35,7 @@ final class TennisCamera: NSObject, ObservableObject {
     /// What the camera settled on.
     struct Chosen: Codable, Equatable {
         var width = 0, height = 0, fps = 0.0, lens = "1x", shutter = 1000.0, device = ""
-        var words: String { "\(min(width, height))p at \(Int(fps)), \(lens) lens, shutter 1/\(Int(shutter))" }
+        var words: String { "\(min(width, height))p at \(Int(fps.rounded())), \(lens) lens, shutter 1/\(Int(shutter))" }
     }
     var chosen: Chosen { lock.withLock { _settings } }
     /// Seconds between the pictures handed to `onLook`.
@@ -232,8 +232,9 @@ final class TennisCamera: NSObject, ObservableObject {
     // MARK: Light, heat and focus
 
     private func setRate(_ fps: Double, on cam: AVCaptureDevice) {
-        let d = CMTime(value: 1, timescale: CMTimeScale(max(1, fps.rounded())))
-        guard cam.activeFormat.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= fps && $0.maxFrameRate >= fps - 0.01 }) else { return }
+        guard let range = cam.activeFormat.videoSupportedFrameRateRanges.first(where: { $0.minFrameRate <= fps && $0.maxFrameRate >= fps - 0.01 }) else { return }
+        // Some cameras' 60 is really 59.94, and asking for a hair more than that crashes.
+        let d = CMTimeMaximum(CMTime(value: 1, timescale: CMTimeScale(max(1, fps.rounded()))), range.minFrameDuration)
         cam.activeVideoMinFrameDuration = d
         cam.activeVideoMaxFrameDuration = d
     }

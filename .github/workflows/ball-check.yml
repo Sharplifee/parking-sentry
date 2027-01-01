@@ -53,8 +53,7 @@ jobs:
           xcodebuild -project BallCheck.xcodeproj -scheme BallCheck -destination "id=$D" -derivedDataPath /tmp/bc build 2>&1 | grep -E "error:|BUILD" | sort -u
           xcrun simctl install $D /tmp/bc/Build/Products/Debug-iphonesimulator/BallCheck.app
           mkdir -p /tmp/shots
-          xcrun simctl launch --stdout=/tmp/voice.txt --stderr=/tmp/voice-err.txt $D com.connor.BallCheck voice; sleep 40
-          echo "--- voice"; cat /tmp/voice.txt; grep -iE "fatal|exception|error" /tmp/voice-err.txt | head -5 || true
+          echo "--- voice"; xcrun simctl launch --console-pty $D com.connor.BallCheck voice 2>&1 | tail -12 || true; echo "--- voice end"
           shot() { xcrun simctl terminate $D com.connor.BallCheck 2>/dev/null || true; xcrun simctl launch $D com.connor.BallCheck "${@:2}"; sleep 6; xcrun simctl io $D screenshot /tmp/shots/$1.png; }
           # [tennis] in the commit message leaves out the court and map pictures.
           case "$NOTE" in *'[tennis]'*) ;; *) shot land pickleball; shot tennis tennis; shot next pickleball next; shot drive pickleball drive paths; shot one pickleball one; shot speed pickleball speed; shot bottom pickleball bottom; shot empty empty; shot d3 pickleball 3d freeze; shot d3side pickleball 3d freeze side; shot d3tennis tennis 3d freeze; shot d3behind tennis 3d freeze behind; shot d3every pickleball 3d every; shot d3everyside tennis 3d every side; shot d3above pickleball 3d freeze above; shot d3live pickleball 3d ;; esac
